@@ -83,6 +83,7 @@ export default function Game() {
   const taskAgent = agents.find((agent) => agent.id === taskAgentId) ?? null;
   const taskOwnedByAgent = !!taskAgent && runner.taskAgentId === taskAgent.id;
   const taskBusyForOtherAgent = !!runner.task && ["Queued", "Running"].includes(runner.task.state) && !taskOwnedByAgent;
+  const busyAgentName = taskBusyForOtherAgent ? runner.task?.agentName ?? "Another agent" : "";
   const onPosition = useCallback((next: [number, number, number]) => setPosition(next), []);
   const onStats = useCallback((next: typeof stats) => setStats(next), []);
   const reset = useCallback(() => { setPosition(INITIAL_POSITION); setResetToken((value) => value + 1); }, []);
@@ -151,6 +152,6 @@ export default function Game() {
     </Canvas>
     <GameHUD position={position} quality={quality} onQualityChange={changeQuality} sensitivity={sensitivity} onSensitivityChange={changeSensitivity} development={DEVELOPMENT} agentPreview={agentPreview} onAgentPreviewChange={setAgentPreview} previewRole={previewRole} onPreviewRoleChange={setPreviewRole} previewAnimation={previewAnimation} onPreviewAnimationChange={setPreviewAnimation} previewAll={previewAll} onPreviewAllChange={setPreviewAll} showPerformance={showPerformance} onTogglePerformance={() => setShowPerformance((value) => !value)} stats={stats} onReset={reset} kioskNearby={kiosk.nearby} workstationPrompt={nearbyAgent ? `[E] Interact with ${nearbyAgent.name}` : null} />
     {kiosk.isOpen&&<AgentManagementModal onClose={kiosk.close} registry={registry} executionStates={executionStates} onCreate={createAgent} onReassign={reassignAgent} onRemove={(id)=>setStatus(id,"Leaving")}/>}
-    {taskAgent&&<AgentTaskModal agent={taskAgent} workspace={runner.workspace||"artificial-office"} connected={runner.connected} state={taskOwnedByAgent?runner.state:executionStates[taskAgent.id]??(runner.connected?"Idle":"Disconnected")} busy={taskBusyForOtherAgent} task={taskOwnedByAgent?runner.task:null} events={taskOwnedByAgent?runner.events:[]} error={runner.error} token={runner.token} onToken={runner.setToken} onConnect={runner.connect} onDisconnect={runner.disconnect} onRun={runner.run} onCancel={runner.cancel} onClose={closeTask}/>}
+    {taskAgent&&<AgentTaskModal agent={taskAgent} workspace={runner.workspace||"artificial-office"} connected={runner.connected} state={taskOwnedByAgent?runner.state:executionStates[taskAgent.id]??(runner.connected?"Idle":"Disconnected")} busy={taskBusyForOtherAgent} busyAgentName={busyAgentName} task={taskOwnedByAgent?runner.task:null} events={taskOwnedByAgent?runner.events:[]} error={taskOwnedByAgent?runner.error:""} token={runner.token} onToken={runner.setToken} onConnect={runner.connect} onDisconnect={runner.disconnect} onRun={runner.run} onCancel={runner.cancel} onClose={closeTask}/>}
   </main>;
 }

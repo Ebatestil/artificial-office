@@ -4,6 +4,7 @@ import { realpath } from "node:fs/promises";
 
 export const TASK_STATES = Object.freeze(["Disconnected", "Idle", "Queued", "Running", "Completed", "Blocked", "Failed", "Cancelled"]);
 export const MAX_PROMPT_LENGTH = 4000;
+export const SUPPORTED_AGENT_ROLES = Object.freeze(["project-manager", "security-engineer", "software-engineer", "ui-ux-designer", "tester", "ai-engineer"]);
 const REDACTORS = [
   [/\bsk-[A-Za-z0-9_-]{20,}\b/g, "[REDACTED]"],
   [/\bgh[pousr]_[A-Za-z0-9]{20,}\b/g, "[REDACTED]"],
@@ -23,6 +24,14 @@ export function validatePrompt(prompt) {
   if (typeof prompt !== "string") return "Task prompt must be text.";
   const cleaned = prompt.trim();
   if (!cleaned || cleaned.length > MAX_PROMPT_LENGTH) return `Task prompt must contain 1–${MAX_PROMPT_LENGTH} characters.`;
+  return null;
+}
+
+export function validateAgentIdentity(body) {
+  if (typeof body?.agentId !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(body.agentId)) return "A valid registered agent ID is required.";
+  if (typeof body?.agentName !== "string" || !body.agentName.trim() || body.agentName.trim().length > 40 || /[\u0000-\u001f\u007f]/.test(body.agentName)) return "A valid agent name of 1–40 characters is required.";
+  if (!SUPPORTED_AGENT_ROLES.includes(body?.role)) return "Unsupported agent role.";
+  if (typeof body?.workstationId !== "string" || !/^(?:west|east)-0[1-3]$/.test(body.workstationId)) return "A valid assigned regular workstation is required.";
   return null;
 }
 

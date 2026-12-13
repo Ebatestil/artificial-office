@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { AgentRecord } from "@/lib/agents/agent-registry";
 import type { ExecutionEvent, ExecutionState, RunnerTask } from "@/lib/agents/execution-types";
 
 const RUNNER = "http://127.0.0.1:4179";
@@ -66,10 +67,12 @@ export function useCodexRunner(onState: (agentId: string, state: ExecutionState)
     updateState("Disconnected");
     setError("");
   }, [task, updateState]);
-  const run = useCallback(async (prompt: string, role: string) => {
+  const run = useCallback(async (prompt: string, agent: Pick<AgentRecord, "id" | "name" | "roleId" | "workstationId">) => {
+    selectedAgent.current = agent.id;
+    taskOwner.current = agent.id;
     setError(""); setEvents([]); offset.current = 0;
     try {
-      const result = await jsonRequest("/api/tasks", activeToken.current, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ role, prompt, agentId: selectedAgent.current }) });
+      const result = await jsonRequest("/api/tasks", activeToken.current, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ role: agent.roleId, prompt, agentId: agent.id, agentName: agent.name, workstationId: agent.workstationId }) });
       setTask(result.task);
       taskOwner.current = result.task.agentId ?? selectedAgent.current;
       setTaskOwnerId(taskOwner.current);

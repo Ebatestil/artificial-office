@@ -5,11 +5,19 @@ import { existsSync } from "node:fs";
 import { realpath, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { canonicalWorkspace, isAllowedOrigin, isLoopback, parseJsonLine, safeEqual, sanitizeText, transitionTask, validatePrompt } from "./core.mjs";
+import { canonicalWorkspace, isAllowedOrigin, isLoopback, parseJsonLine, safeEqual, sanitizeText, SUPPORTED_AGENT_ROLES, transitionTask, validateAgentIdentity, validatePrompt } from "./core.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = await realpath(path.resolve(here, ".."));
 const DEFAULT_PORT = 4179;
+export const ROLE_INSTRUCTION_FILES = Object.freeze({
+  "project-manager": "project-manager.md",
+  "security-engineer": "security-engineer.md",
+  "software-engineer": "software-engineer.md",
+  "ui-ux-designer": "ui-ux-designer.md",
+  tester: "tester.md",
+  "ai-engineer": "ai-engineer.md",
+});
 
 function resolveCodexEntry(env = process.env) {
   if (env.CODEX_CLI_ENTRY && existsSync(env.CODEX_CLI_ENTRY)) return env.CODEX_CLI_ENTRY;
@@ -129,7 +137,7 @@ export async function createRunner({ port = DEFAULT_PORT, token = randomBytes(32
     if (req.method === "GET" && url.pathname === "/health") return send(res, 200, { service: "artificial-office-local-runner", loopback: true, authenticated: signedIn, executionEnabled: true, writeAccess: false, workspace: path.basename(workspace) });
     if (!origin || !isAllowedOrigin(origin)) return send(res, 403, { error: "An explicit localhost development origin is required." });
     if (!safeEqual((req.headers.authorization ?? "").replace(/^Bearer\s+/i, ""), token)) return send(res, 401, { error: "Pair with the local runner first." });
-    if (req.method === "GET" && url.pathname === "/api/status") return send(res, 200, { state: task.current?.state ?? (signedIn ? "Idle" : "Disconnected"), authenticated: signedIn, roleEnabled: "software-engineer", writeAccess: false, workspace: path.basename(workspace) });
+    if (req.method === "GET" && url.pathname === "/api/status") return send(res, 200, { state: task.current?.state ?? (signedIn ? "Idle" : "Disconnected"), authenticated: signedIn, enabledRoles: SUPPORTED_AGENT_ROLES, writeAccess: false, workspace: path.basename(workspace) });
     if (req.method === "GET" && url.pathname === "/api/tasks/current") return send(res, 200, { task: task.current ? publicTask(task.current) : null });
     if (req.method === "POST" && url.pathname === "/api/tasks") {
       if (!signedIn) return send(res, 503, { error: "Codex CLI is not signed in. Use the existing local Codex login." });
@@ -137,19 +145,21 @@ export async function createRunner({ port = DEFAULT_PORT, token = randomBytes(32
       try { body = await readBody(req); } catch { return send(res, 400, { error: "Invalid JSON request." }); }
       const validation = validatePrompt(body.prompt);
       if (validation) return send(res, 400, { error: validation });
-      if (body.role !== "software-engineer") return send(res, 403, { error: "Only the Software Engineer role is enabled." });
-      if (typeof body.agentId !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(body.agentId)) return send(res, 400, { error: "A valid registered agent ID is required." });
+      const identityError = validateAgentIdentity(body);
+      if (identityError) return send(res, 400, { error: identityError });
       if (body.workspace !== undefined) {
         try { await canonicalWorkspace(workspace, body.workspace); } catch { return send(res, 403, { error: "Workspace is fixed to the approved project." }); }
       }
       if (task.current && ["Queued", "Running"].includes(task.current.state)) return send(res, 409, { error: "One execution is already active." });
-      const current = { id: randomBytes(16).toString("hex"), agentId: body.agentId, state: "Queued", events: [], final: "", error: "", createdAt: new Date().toISOString(), child: null, stopProcess, timer: null, buffer: "" };
+      const current = { id: randomBytes(16).toString("hex"), agentId: body.agentId, agentName: body.agentName.trim(), role: body.role, workstationId: body.workstationId, state: "Queued", events: [], final: "", error: "", createdAt: new Date().toISOString(), child: null, stopProcess, timer: null, buffer: "" };
       task.current = current;
       let roleInstructions;
-      try { roleInstructions = (await readFile(path.join(here, "roles", "software-engineer.md"), "utf8")).trim(); }
-      catch { transitionTask(current, "Failed"); current.error = "Software Engineer role instructions are unavailable."; return send(res, 500, { error: current.error, task: publicTask(current) }); }
+      const roleFile = ROLE_INSTRUCTION_FILES[body.role];
+      try { roleInstructions = (await readFile(path.join(here, "roles", roleFile), "utf8")).trim(); }
+      catch { transitionTask(current, "Failed"); current.error = `${body.role} role instructions are unavailable.`; return send(res, 500, { error: current.error, task: publicTask(current) }); }
       // Keep read-only explicit; avoid non-interactive approval prompts without expanding permissions.
-      const args = [entry, "exec", "--json", "--sandbox", "read-only", "--config", 'approval_policy="never"', "--config", 'web_search="disabled"', "--config", "mcp_servers={}", "--ephemeral", "-C", workspace, `${roleInstructions}\n\nUser-submitted read-only task:\n${body.prompt}`];
+      const taskInstructions = `Registered agent ID: ${current.agentId}\nAgent name: ${current.agentName}\nRole ID: ${current.role}\nAssigned workstation: ${current.workstationId}\n\n${roleInstructions}\n\nUser-submitted read-only task:\n${body.prompt}`;
+      const args = [entry, "exec", "--json", "--sandbox", "read-only", "--config", 'approval_policy="never"', "--config", 'web_search="disabled"', "--config", "mcp_servers={}", "--ephemeral", "-C", workspace, taskInstructions];
       let child;
       try { child = spawnProcess(process.execPath, args, { cwd: workspace, shell: false, windowsHide: true, detached: process.platform !== "win32", env, stdio: ["ignore", "pipe", "pipe"] }); }
       catch (error) { transitionTask(current, "Failed"); current.error = sanitizeText(error.message); return send(res, 503, { error: current.error, task: publicTask(current) }); }
@@ -202,7 +212,7 @@ export async function createRunner({ port = DEFAULT_PORT, token = randomBytes(32
 }
 
 function append(task, event) { task.events.push(event); if (task.events.length > 400) task.events.shift(); }
-function publicTask(task) { return { id: task.id, agentId: task.agentId, state: task.state, events: task.events.length, final: sanitizeText(task.final), error: sanitizeText(task.error), createdAt: task.createdAt }; }
+function publicTask(task) { return { id: task.id, agentId: task.agentId, agentName: task.agentName, role: task.role, workstationId: task.workstationId, state: task.state, events: task.events.length, final: sanitizeText(task.final), error: sanitizeText(task.error), createdAt: task.createdAt }; }
 function consumeLines(task, chunk) {
   task.buffer = (task.buffer ?? "") + chunk.toString();
   if (task.buffer.length > 1_000_000) { task.buffer = ""; task.error = "Codex emitted an oversized event line."; transitionTask(task, "Failed"); stopProcessTree(task.child); return; }
