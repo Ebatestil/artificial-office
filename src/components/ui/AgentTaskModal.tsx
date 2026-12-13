@@ -40,7 +40,7 @@ export default function AgentTaskModal({ agent, workspace, connected, state, bus
   </div>;
 }
 
-function renderMarkdown(source: string): ReactNode {
+export function renderMarkdown(source: string): ReactNode {
   const lines = source.split(/\r?\n/); const blocks: ReactNode[] = []; let list: ReactNode[] = [];
   const inline = (text: string) => text.split(/(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g).map((part, index) => part.startsWith("`") && part.endsWith("`") ? <code key={index} className="rounded bg-black/30 px-1 text-cyan-100">{part.slice(1, -1)}</code> : part.startsWith("**") && part.endsWith("**") ? <strong key={index}>{part.slice(2, -2)}</strong> : part.startsWith("*") && part.endsWith("*") ? <em key={index}>{part.slice(1, -1)}</em> : part);
   const flush = () => { if (list.length) { blocks.push(<ul key={`list-${blocks.length}`} className="my-2 list-disc space-y-1 pl-5">{list}</ul>); list = []; } };

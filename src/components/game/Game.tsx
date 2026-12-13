@@ -10,6 +10,7 @@ import AgentPreview from "./AgentPreview";
 import AgentController from "./AgentController";
 import AgentManagementModal from "@/components/ui/AgentManagementModal";
 import AgentTaskModal from "@/components/ui/AgentTaskModal";
+import ProjectManagerModal from "@/components/ui/ProjectManagerModal";
 import { useKioskInteraction } from "@/hooks/useKioskInteraction";
 import { useAgentRegistry } from "@/hooks/useAgentRegistry";
 import { useCodexRunner } from "@/hooks/useCodexRunner";
@@ -73,7 +74,7 @@ export default function Game() {
   const [spawnedAgents, setSpawnedAgents] = useState<string[]>([]);
   const onExecutionState = useCallback((id: string, state: ExecutionState) => setExecutionStates((current) => current[id] === state ? current : { ...current, [id]: state }), []);
   const runner = useCodexRunner(onExecutionState);
-  const { bindAgent } = runner;
+  const { bindAgent, ownerInteraction } = runner;
   const nearbyAgent = agents.map((agent) => {
     const station = AGENT_WORKSTATIONS.find((item) => item.id === agent.workstationId)!;
     const approach = getWorkstationAnchors(station).approachPoint;
@@ -82,8 +83,10 @@ export default function Game() {
   }).filter((item) => item.agent.lifecycleStatus === "Available" && item.distanceSq <= 2.6 * 2.6).sort((a, b) => a.distanceSq - b.distanceSq)[0]?.agent ?? null;
   const taskAgent = agents.find((agent) => agent.id === taskAgentId) ?? null;
   const taskOwnedByAgent = !!taskAgent && runner.taskAgentId === taskAgent.id;
-  const taskBusyForOtherAgent = !!runner.task && ["Queued", "Running"].includes(runner.task.state) && !taskOwnedByAgent;
-  const busyAgentName = taskBusyForOtherAgent ? runner.task?.agentName ?? "Another agent" : "";
+  const activeProjectTask = runner.project?.tasks.find((item) => item.state === "Running") ?? null;
+  const projectActive = !!runner.project && ["Queued", "Running"].includes(runner.project.state);
+  const taskBusyForOtherAgent = (!!runner.task && ["Queued", "Running"].includes(runner.task.state) && !taskOwnedByAgent) || projectActive;
+  const busyAgentName = projectActive && activeProjectTask ? agents.find((agent) => agent.id === activeProjectTask.agentId)?.name ?? "Project team" : taskBusyForOtherAgent ? runner.task?.agentName ?? "Another agent" : "";
   const onPosition = useCallback((next: [number, number, number]) => setPosition(next), []);
   const onStats = useCallback((next: typeof stats) => setStats(next), []);
   const reset = useCallback(() => { setPosition(INITIAL_POSITION); setResetToken((value) => value + 1); }, []);
@@ -123,8 +126,9 @@ export default function Game() {
     bindAgent(id); suspendGame(true); gameInputActive.current = false;
     window.dispatchEvent(new Event("game-input-clear"));
     if (document.pointerLockElement) document.exitPointerLock();
+    if (agents.find((agent) => agent.id === id)?.roleId === "project-manager") void ownerInteraction();
     setTaskAgentId(id);
-  }, [bindAgent, suspendGame]);
+  }, [agents, bindAgent, ownerInteraction, suspendGame]);
   const closeTask = useCallback(() => {
     setTaskAgentId(null); suspendGame(false); gameInputActive.current = false;
     window.dispatchEvent(new Event("game-input-clear"));
@@ -152,6 +156,7 @@ export default function Game() {
     </Canvas>
     <GameHUD position={position} quality={quality} onQualityChange={changeQuality} sensitivity={sensitivity} onSensitivityChange={changeSensitivity} development={DEVELOPMENT} agentPreview={agentPreview} onAgentPreviewChange={setAgentPreview} previewRole={previewRole} onPreviewRoleChange={setPreviewRole} previewAnimation={previewAnimation} onPreviewAnimationChange={setPreviewAnimation} previewAll={previewAll} onPreviewAllChange={setPreviewAll} showPerformance={showPerformance} onTogglePerformance={() => setShowPerformance((value) => !value)} stats={stats} onReset={reset} kioskNearby={kiosk.nearby} workstationPrompt={nearbyAgent ? `[E] Interact with ${nearbyAgent.name}` : null} />
     {kiosk.isOpen&&<AgentManagementModal onClose={kiosk.close} registry={registry} executionStates={executionStates} onCreate={createAgent} onReassign={reassignAgent} onRemove={(id)=>setStatus(id,"Leaving")}/>}
-    {taskAgent&&<AgentTaskModal agent={taskAgent} workspace={runner.workspace||"artificial-office"} connected={runner.connected} state={taskOwnedByAgent?runner.state:executionStates[taskAgent.id]??(runner.connected?"Idle":"Disconnected")} busy={taskBusyForOtherAgent} busyAgentName={busyAgentName} task={taskOwnedByAgent?runner.task:null} events={taskOwnedByAgent?runner.events:[]} error={taskOwnedByAgent?runner.error:""} token={runner.token} onToken={runner.setToken} onConnect={runner.connect} onDisconnect={runner.disconnect} onRun={runner.run} onCancel={runner.cancel} onClose={closeTask}/>}
+    {taskAgent?.roleId==="project-manager"&&<ProjectManagerModal agents={agents} workspace={runner.workspace||"artificial-office"} connected={runner.connected} state={projectActive?"Running":runner.state} project={runner.project} events={runner.projectEvents} error={runner.error} token={runner.token} onToken={runner.setToken} onConnect={runner.connect} onDisconnect={runner.disconnect} onStart={runner.startProject} onCancel={runner.cancelProject} onClose={closeTask}/>}
+    {taskAgent&&taskAgent.roleId!=="project-manager"&&<AgentTaskModal agent={taskAgent} workspace={runner.workspace||"artificial-office"} connected={runner.connected} state={taskOwnedByAgent?runner.state:executionStates[taskAgent.id]??(runner.connected?"Idle":"Disconnected")} busy={taskBusyForOtherAgent} busyAgentName={busyAgentName} task={taskOwnedByAgent?runner.task:null} events={taskOwnedByAgent?runner.events:[]} error={taskOwnedByAgent?runner.error:""} token={runner.token} onToken={runner.setToken} onConnect={runner.connect} onDisconnect={runner.disconnect} onRun={runner.run} onCancel={runner.cancel} onClose={closeTask}/>}
   </main>;
 }

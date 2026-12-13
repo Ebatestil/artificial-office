@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentRecord } from "@/lib/agents/agent-registry";
-import type { ExecutionEvent, ExecutionState, RunnerTask } from "@/lib/agents/execution-types";
+import type { ExecutionEvent, ExecutionState, ProjectRecord, RunnerTask } from "@/lib/agents/execution-types";
 
 const RUNNER = "http://127.0.0.1:4179";
 async function jsonRequest(path: string, token: string, init: RequestInit = {}) {
@@ -21,10 +21,13 @@ export function useCodexRunner(onState: (agentId: string, state: ExecutionState)
   const [state, setState] = useState<ExecutionState>("Disconnected");
   const [workspace, setWorkspace] = useState("");
   const [task, setTask] = useState<RunnerTask | null>(null);
+  const [project, setProject] = useState<ProjectRecord | null>(null);
+  const [projectEvents, setProjectEvents] = useState<ExecutionEvent[]>([]);
   const [taskOwnerId, setTaskOwnerId] = useState("");
   const [events, setEvents] = useState<ExecutionEvent[]>([]);
   const [error, setError] = useState("");
   const offset = useRef(0);
+  const projectOffset = useRef(0);
   const selectedAgent = useRef("");
   const taskOwner = useRef("");
   const activeToken = useRef("");
@@ -52,6 +55,8 @@ export function useCodexRunner(onState: (agentId: string, state: ExecutionState)
         setTaskOwnerId(taskOwner.current);
         updateState(current.task.state as ExecutionState);
       }
+      const currentProject = await jsonRequest("/api/projects/current", activeToken.current);
+      if (currentProject.project) { setProject(currentProject.project); projectOffset.current = 0; }
     } catch (cause) {
       activeToken.current = "";
       setConnected(false);
@@ -92,6 +97,26 @@ export function useCodexRunner(onState: (agentId: string, state: ExecutionState)
       setTask(result.task); updateState(result.task.state as ExecutionState);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not cancel Codex task."); }
   }, [task, updateState]);
+  const startProject = useCallback(async (objective: string, team: readonly Pick<AgentRecord, "id" | "name" | "roleId" | "workstationId">[]) => {
+    setError(""); setProjectEvents([]); projectOffset.current = 0;
+    try {
+      const result = await jsonRequest("/api/projects", activeToken.current, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ objective, team }) });
+      setProject(result.project);
+      return true;
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not start project."); return false; }
+  }, []);
+  const cancelProject = useCallback(async () => {
+    if (!project) return;
+    try {
+      const result = await jsonRequest(`/api/projects/${project.id}/cancel`, activeToken.current, { method: "POST" });
+      setProject(result.project);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not cancel project."); }
+  }, [project]);
+  const ownerInteraction = useCallback(async () => {
+    if (!project || !activeToken.current) return;
+    try { const result = await jsonRequest(`/api/projects/${project.id}/owner-interaction`, activeToken.current, { method: "POST" }); setProject(result.project); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "Could not record owner interaction."); }
+  }, [project]);
   const taskId = task?.id;
   const taskState = task?.state;
   useEffect(() => {
@@ -114,6 +139,35 @@ export function useCodexRunner(onState: (agentId: string, state: ExecutionState)
     const timer = window.setInterval(() => void poll(), 650);
     return () => { disposed = true; window.clearInterval(timer); };
   }, [connected, taskId, taskState, updateState]);
+  const projectId = project?.id;
+  const projectState = project?.state;
+  useEffect(() => {
+    if (!connected || !projectId) return;
+    let disposed = false;
+    const poll = async () => {
+      try {
+        const result = await jsonRequest(`/api/projects/${projectId}/events?after=${projectOffset.current}`, activeToken.current);
+        if (disposed) return;
+        projectOffset.current = result.next;
+        setProject(result.project);
+        setProjectEvents((current) => [...current, ...result.events].slice(-300));
+        const activeStage = result.project.tasks.find((item: ProjectRecord["tasks"][number]) => item.state === "Running");
+        const agentStates = new Map<string, ExecutionState>();
+        for (const item of result.project.tasks as ProjectRecord["tasks"]) {
+          const next: ExecutionState = item.state === "Running" ? "Running" : item.state === "Queued" ? "Idle" : item.state;
+          if (next === "Running" || !agentStates.has(item.agentId)) agentStates.set(item.agentId, next);
+        }
+        for (const [agentId, next] of agentStates) onState(agentId, next);
+        if (activeStage) setState("Running");
+        else if (["Completed", "Failed", "Blocked", "Cancelled"].includes(result.project.state)) setState(result.project.state as ExecutionState);
+      } catch (cause) {
+        if (!disposed) { setError(cause instanceof Error ? cause.message : "Project runner disconnected."); setConnected(false); }
+      }
+    };
+    void poll();
+    const timer = ["Queued", "Running"].includes(projectState ?? "") ? window.setInterval(() => void poll(), 700) : null;
+    return () => { disposed = true; if (timer !== null) window.clearInterval(timer); };
+  }, [connected, onState, projectId, projectState]);
   const bindAgent = useCallback((id: string) => { selectedAgent.current = id; }, []);
-  return { token, setToken, connected, state, workspace, task, taskAgentId: task?.agentId ?? taskOwnerId, events, error, connect, disconnect, run, cancel, bindAgent };
+  return { token, setToken, connected, state, workspace, task, taskAgentId: task?.agentId ?? taskOwnerId, events, error, project, projectEvents, startProject, cancelProject, ownerInteraction, connect, disconnect, run, cancel, bindAgent };
 }

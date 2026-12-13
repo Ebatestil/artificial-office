@@ -40,7 +40,7 @@ test("all six allowed roles load their trusted instructions and preserve distinc
 test("same-role tasks remain isolated to their own agent identity",async(t)=>{
  const children=[];const runner=await createRunner({port:0,entry:"codex-test",login:true,spawnProcess:()=>{const child=fakeChild();children.push(child);return child;},stopProcess:(child)=>{child.killed=true;}});
  const address=await runner.listen(),base=`http://127.0.0.1:${address.port}`,headers={Origin:"http://localhost:3000","Content-Type":"application/json",Authorization:`Bearer ${runner.token}`};
- t.after(()=>new Promise((resolve)=>runner.server.close(resolve)));
+ t.after(()=>{for(const child of children)child.emit("close",1);return new Promise((resolve)=>runner.server.close(resolve));});
  const first=await(await fetch(`${base}/api/tasks`,{method:"POST",headers,body:JSON.stringify(taskBody({agentId:"same-role-a",agentName:"Engineer A",prompt:"Task A"}))})).json();
  await fetch(`${base}/api/tasks/${first.task.id}/cancel`,{method:"POST",headers});
  const second=await(await fetch(`${base}/api/tasks`,{method:"POST",headers,body:JSON.stringify(taskBody({agentId:"same-role-b",agentName:"Engineer B",workstationId:"east-02",prompt:"Task B"}))})).json();
@@ -61,6 +61,64 @@ test("task identity rejects missing names, invalid IDs and executive desks",asyn
   const response=await fetch(`${base}/api/tasks`,{method:"POST",headers,body:JSON.stringify(taskBody(invalid))});
   assert.equal(response.status,400);
  }
+});
+
+test("project API executes one validated specialist stage at a time and consolidates the real mocked deliverables",async(t)=>{
+ const children=[],prompts=[];
+ const runner=await createRunner({port:0,entry:"codex-test",login:true,spawnProcess:(exe,args)=>{prompts.push(args.at(-1));const child=fakeChild();children.push(child);return child;},stopProcess:(child)=>{child.killed=true;}});
+ const address=await runner.listen(),base=`http://127.0.0.1:${address.port}`,headers={Origin:"http://localhost:3000","Content-Type":"application/json",Authorization:`Bearer ${runner.token}`};
+ t.after(()=>new Promise((resolve)=>runner.server.close(resolve)));
+ const team=[
+  {id:"pm-1",name:"Manager",roleId:"project-manager",workstationId:"west-01"},
+  {id:"design-1",name:"Designer",roleId:"ui-ux-designer",workstationId:"west-02"},
+  {id:"software-1",name:"Engineer",roleId:"software-engineer",workstationId:"west-03"},
+  {id:"security-1",name:"Security",roleId:"security-engineer",workstationId:"east-01"},
+  {id:"tester-1",name:"Tester",roleId:"tester",workstationId:"east-02"},
+  {id:"ai-1",name:"AI Engineer",roleId:"ai-engineer",workstationId:"east-03"},
+ ];
+ const started=await fetch(`${base}/api/projects`,{method:"POST",headers,body:JSON.stringify({objective:"Read-only team review",team})});
+ assert.equal(started.status,202);const {project}=await started.json();assert.ok(["Queued","Running"].includes(project.state));
+ const concurrent=await fetch(`${base}/api/tasks`,{method:"POST",headers,body:JSON.stringify(taskBody({agentId:"solo",prompt:"read"}))});assert.equal(concurrent.status,409);
+ const waitForChild=async(count)=>{for(let i=0;i<100&&children.length<count;i++)await new Promise((resolve)=>setTimeout(resolve,10));assert.equal(children.length,count);};
+ for(let index=0;index<7;index++){
+  await waitForChild(index+1);
+  let final=`Verified deliverable ${index}.`;
+  if(index===0)final=JSON.stringify({summary:"Read-only review plan",assignments:team.slice(1).map((agent)=>({roleId:agent.roleId,agentId:agent.id,instructions:`Review ${agent.roleId}.`}))});
+  children[index].stdout.write(`${JSON.stringify({type:"turn.started"})}\n${JSON.stringify({type:"item.completed",item:{type:"agent_message",text:final}})}\n${JSON.stringify({type:"turn.completed",status:"completed"})}\n`);
+  children[index].emit("close",0);
+ }
+ for(let i=0;i<100;i++){
+  const response=await fetch(`${base}/api/projects/${project.id}/events?after=0`,{headers});
+  const current=(await response.json()).project;
+  if(current.state==="Completed")break;
+  await new Promise((resolve)=>setTimeout(resolve,10));
+ }
+ const response=await fetch(`${base}/api/projects/${project.id}/events?after=0`,{headers});const body=await response.json();const result=body.project;
+ assert.equal(result.state,"Completed");assert.equal(result.tasks.length,7);assert.equal(result.deliverables.length,7);assert.equal(result.finalReport,"Verified deliverable 6.");
+ for(let i=0;i<7;i++){const expected=team[i===0||i===6?0:i].id;assert.match(prompts[i],new RegExp(`Registered agent ID: ${expected}`));}
+ assert.match(prompts[1],/Read-only team review/);assert.match(prompts[2],/Verified deliverable 1/);assert.match(prompts[6],/Verified deliverable 5/);
+ const physicalEvents=body.events.map((event)=>event.type);
+ assert.ok(physicalEvents.includes("HandoffStarted"));assert.ok(physicalEvents.includes("HandoffCompleted"));assert.ok(physicalEvents.includes("ProjectReportReady"));
+});
+
+test("blocked specialist stops dependencies and project cancellation stops the active child",async(t)=>{
+ const children=[];const runner=await createRunner({port:0,entry:"codex-test",login:true,spawnProcess:()=>{const child=fakeChild();children.push(child);return child;},stopProcess:(child)=>{child.killed=true;}});
+ const address=await runner.listen(),base=`http://127.0.0.1:${address.port}`,headers={Origin:"http://localhost:3000","Content-Type":"application/json",Authorization:`Bearer ${runner.token}`};
+ t.after(()=>{for(const child of children)child.emit("close",1);return new Promise((resolve)=>runner.server.close(resolve));});
+ const team=[
+  {id:"pm-1",name:"Manager",roleId:"project-manager",workstationId:"west-01"},{id:"design-1",name:"Designer",roleId:"ui-ux-designer",workstationId:"west-02"},{id:"software-1",name:"Engineer",roleId:"software-engineer",workstationId:"west-03"},{id:"security-1",name:"Security",roleId:"security-engineer",workstationId:"east-01"},{id:"tester-1",name:"Tester",roleId:"tester",workstationId:"east-02"},{id:"ai-1",name:"AI Engineer",roleId:"ai-engineer",workstationId:"east-03"},
+ ];
+ const waitForChild=async(count)=>{for(let i=0;i<100&&children.length<count;i++)await new Promise((resolve)=>setTimeout(resolve,10));assert.equal(children.length,count);};
+ const start=async()=>{const response=await fetch(`${base}/api/projects`,{method:"POST",headers,body:JSON.stringify({objective:"Inspect project safely",team})});assert.equal(response.status,202);return(await response.json()).project;};
+ const first=await start();await waitForChild(1);
+ const plan={summary:"Review plan",assignments:team.slice(1).map((agent)=>({roleId:agent.roleId,agentId:agent.id,instructions:"Review the objective."}))};
+ children[0].stdout.write(`${JSON.stringify({type:"turn.started"})}\n${JSON.stringify({type:"item.completed",item:{type:"agent_message",text:JSON.stringify(plan)}})}\n${JSON.stringify({type:"turn.completed",status:"completed"})}\n`);children[0].emit("close",0);
+ await waitForChild(2);children[1].stdout.write(`${JSON.stringify({type:"turn.started"})}\n${JSON.stringify({type:"turn.failed",error:{message:"CreateProcess rejected: blocked by policy reading source."}})}\n`);children[1].emit("close",0);
+ let firstResult;for(let i=0;i<100;i++){const response=await fetch(`${base}/api/projects/${first.id}/events?after=0`,{headers});firstResult=(await response.json()).project;if(firstResult.state==="Blocked")break;await new Promise((resolve)=>setTimeout(resolve,10));}
+ assert.equal(firstResult.state,"Blocked");assert.equal(firstResult.tasks[2].state,"Queued");assert.match(firstResult.finalReport,/no final Project Manager consolidation/i);assert.equal(children.length,2);
+ const second=await start();await waitForChild(3);
+ const cancel=await fetch(`${base}/api/projects/${second.id}/cancel`,{method:"POST",headers});assert.equal(cancel.status,200);assert.equal(children[2].killed,true);children[2].emit("close",1);
+ const cancelled=await(await fetch(`${base}/api/projects/${second.id}/events?after=0`,{headers})).json();assert.equal(cancelled.project.state,"Cancelled");assert.match(cancelled.project.finalReport,/Project cancelled/);
 });
 
 
