@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "runner": "node runner/server.mjs",
+    "test:runner": "node --test runner/core.test.mjs runner/server.test.mjs"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",

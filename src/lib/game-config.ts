@@ -1,6 +1,7 @@
 export const GAME_CONFIG = {
   playerSpeed: 4.8,
   playerRunSpeed: 7.2,
+  mouseSensitivity: 0.002,
   acceleration: 18,
   turnSpeed: 12,
   cameraDistance: 7.5,
@@ -45,3 +46,31 @@ export const GRAPHICS_SETTINGS: Record<GraphicsQuality, { dpr: number; shadows: 
 };
 
 export const QUALITY_STORAGE_KEY = "artificial-office-quality";
+export const MOUSE_SENSITIVITY_STORAGE_KEY = "artificial-office-mouse-sensitivity";
+export const WORKSTATION_LAYOUT = [
+  { id: "west-01", x: -12, z: -6, scale: 1, executive: false },
+  { id: "west-02", x: -12, z: -14, scale: 1, executive: false },
+  { id: "west-03", x: -12, z: -22, scale: 1, executive: false },
+  { id: "east-01", x: 12, z: -6, scale: 1, executive: false },
+  { id: "east-02", x: 12, z: -14, scale: 1, executive: false },
+  { id: "east-03", x: 12, z: -22, scale: 1, executive: false },
+  { id: "fries-executive", x: 0, z: -26, scale: 1.45, executive: true },
+] as const;
+export type WorkstationId = (typeof WORKSTATION_LAYOUT)[number]["id"];
+export const AGENT_WORKSTATIONS = WORKSTATION_LAYOUT.filter((station) => !station.executive);
+export const AGENT_WORKSTATION_CAPACITY = AGENT_WORKSTATIONS.length;
+export const AGENT_PLAYER_HEIGHT = 1.985;
+export const AGENT_KIOSK = {
+  position: [-6.2, 0, 6.5] as [number, number, number],
+  interactionRadius: 2.5,
+  collision: { minX: -6.86, maxX: -5.54, minZ: 5.55, maxZ: 7.45 },
+} as const;
+
+export const getWorkstationAnchors = (station: (typeof WORKSTATION_LAYOUT)[number]) => ({
+  position: [station.x, 0, station.z] as [number, number, number],
+  approachPoint: [station.x, 0, station.z + 4.8 * station.scale] as [number, number, number],
+  // Sit/Work hips rest at y=0.49; the chair cushion top is y=0.70.
+  seatPosition: [station.x, 0.21, station.z + 2.65 * station.scale] as [number, number, number],
+  // Agent models face +Z, while workstation displays sit to the -Z side.
+  seatedOrientation: [0, Math.PI, 0] as [number, number, number],
+});

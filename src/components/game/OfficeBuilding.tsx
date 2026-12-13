@@ -4,6 +4,7 @@ import { memo } from "react";
 import * as THREE from "three";
 import InstancedBoxes, { type BoxTransform } from "./InstancedBoxes";
 import Signage from "./Signage";
+import Workstations from "./Workstations";
 import { OFFICE } from "@/lib/game-config";
 
 const steel = new THREE.MeshStandardMaterial({ color: OFFICE.colors.steel, roughness: 0.62, metalness: 0.35 });
@@ -49,6 +50,7 @@ function OfficeBuilding({ shadows }: { shadows:boolean }) {
   <InstancedBoxes boxes={lights} material={warm}/>
   <InstancedBoxes boxes={[...sideGlass,...frontGlass,...backGlass]} material={glass}/>
   <Signage />
+  <Workstations />
  </group>;
 }
 export default memo(OfficeBuilding);
