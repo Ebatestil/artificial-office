@@ -77,13 +77,16 @@ test("project API executes one validated specialist stage at a time and consolid
   {id:"ai-1",name:"AI Engineer",roleId:"ai-engineer",workstationId:"east-03"},
  ];
  const started=await fetch(`${base}/api/projects`,{method:"POST",headers,body:JSON.stringify({objective:"Read-only team review",team})});
- assert.equal(started.status,202);const {project}=await started.json();assert.ok(["Queued","Running"].includes(project.state));
+ assert.equal(started.status,202);const {project}=await started.json();assert.ok(["Queued","Planning","Running"].includes(project.state));
  const concurrent=await fetch(`${base}/api/tasks`,{method:"POST",headers,body:JSON.stringify(taskBody({agentId:"solo",prompt:"read"}))});assert.equal(concurrent.status,409);
  const waitForChild=async(count)=>{for(let i=0;i<100&&children.length<count;i++)await new Promise((resolve)=>setTimeout(resolve,10));assert.equal(children.length,count);};
+ const handoffAcks=new Set();
+ const acknowledgeNextHandoff=async()=>{let target=null;for(let i=0;i<150&&!target;i++){const body=await(await fetch(`${base}/api/projects/${project.id}/events?after=0`,{headers})).json();target=body.events.find((event)=>event.type==="HandoffStarted"&&!handoffAcks.has(event.id));if(!target)await new Promise((resolve)=>setTimeout(resolve,10));}assert.ok(target,"expected a physical handoff event");handoffAcks.add(target.id);for(const agentId of [target.fromAgentId,target.toAgentId]){const ack=await fetch(`${base}/api/projects/${project.id}/handoffs/ack`,{method:"POST",headers,body:JSON.stringify({eventId:target.id,agentId,outcome:"arrived"})});assert.equal(ack.status,200);}};
  for(let index=0;index<7;index++){
+  if(index>0)await acknowledgeNextHandoff();
   await waitForChild(index+1);
   let final=`Verified deliverable ${index}.`;
-  if(index===0)final=JSON.stringify({summary:"Read-only review plan",assignments:team.slice(1).map((agent)=>({roleId:agent.roleId,agentId:agent.id,instructions:`Review ${agent.roleId}.`}))});
+  if(index===0)final=JSON.stringify({mode:"multi-agent",summary:"A full read-only review uses the available specialist perspectives.",directTask:null,assignments:team.slice(1).map((agent,index)=>({roleId:agent.roleId,agentId:agent.id,reason:`This review requests a ${agent.roleId} perspective.`,instructions:`Review ${agent.roleId}.`,dependsOn:index?[team[index].roleId]:[]}))});
   children[index].stdout.write(`${JSON.stringify({type:"turn.started"})}\n${JSON.stringify({type:"item.completed",item:{type:"agent_message",text:final}})}\n${JSON.stringify({type:"turn.completed",status:"completed"})}\n`);
   children[index].emit("close",0);
  }
@@ -111,14 +114,17 @@ test("blocked specialist stops dependencies and project cancellation stops the a
  const waitForChild=async(count)=>{for(let i=0;i<100&&children.length<count;i++)await new Promise((resolve)=>setTimeout(resolve,10));assert.equal(children.length,count);};
  const start=async()=>{const response=await fetch(`${base}/api/projects`,{method:"POST",headers,body:JSON.stringify({objective:"Inspect project safely",team})});assert.equal(response.status,202);return(await response.json()).project;};
  const first=await start();await waitForChild(1);
- const plan={summary:"Review plan",assignments:team.slice(1).map((agent)=>({roleId:agent.roleId,agentId:agent.id,instructions:"Review the objective."}))};
+ const plan={mode:"multi-agent",summary:"A read-only specialist review.",directTask:null,assignments:team.slice(1).map((agent,index)=>({roleId:agent.roleId,agentId:agent.id,reason:`The objective asks for ${agent.roleId} input.`,instructions:"Review the objective.",dependsOn:index?[team[index].roleId]:[]}))};
  children[0].stdout.write(`${JSON.stringify({type:"turn.started"})}\n${JSON.stringify({type:"item.completed",item:{type:"agent_message",text:JSON.stringify(plan)}})}\n${JSON.stringify({type:"turn.completed",status:"completed"})}\n`);children[0].emit("close",0);
+ let firstHandoff;for(let i=0;i<100&&!firstHandoff;i++){const body=await(await fetch(`${base}/api/projects/${first.id}/events?after=0`,{headers})).json();firstHandoff=body.events.find((event)=>event.type==="HandoffStarted");if(!firstHandoff)await new Promise((resolve)=>setTimeout(resolve,10));}assert.ok(firstHandoff);for(const agentId of [firstHandoff.fromAgentId,firstHandoff.toAgentId])await fetch(`${base}/api/projects/${first.id}/handoffs/ack`,{method:"POST",headers,body:JSON.stringify({eventId:firstHandoff.id,agentId,outcome:"arrived"})});
  await waitForChild(2);children[1].stdout.write(`${JSON.stringify({type:"turn.started"})}\n${JSON.stringify({type:"turn.failed",error:{message:"CreateProcess rejected: blocked by policy reading source."}})}\n`);children[1].emit("close",0);
- let firstResult;for(let i=0;i<100;i++){const response=await fetch(`${base}/api/projects/${first.id}/events?after=0`,{headers});firstResult=(await response.json()).project;if(firstResult.state==="Blocked")break;await new Promise((resolve)=>setTimeout(resolve,10));}
- assert.equal(firstResult.state,"Blocked");assert.equal(firstResult.tasks[2].state,"Queued");assert.match(firstResult.finalReport,/no final Project Manager consolidation/i);assert.equal(children.length,2);
+ let incidentHandoff;for(let i=0;i<100&&!incidentHandoff;i++){const body=await(await fetch(`${base}/api/projects/${first.id}/events?after=0`,{headers})).json();incidentHandoff=body.events.find((event)=>event.type==="IncidentHandoffStarted");if(!incidentHandoff)await new Promise((resolve)=>setTimeout(resolve,10));}assert.ok(incidentHandoff);for(const agentId of [incidentHandoff.fromAgentId,incidentHandoff.toAgentId])await fetch(`${base}/api/projects/${first.id}/handoffs/ack`,{method:"POST",headers,body:JSON.stringify({eventId:incidentHandoff.id,agentId,outcome:"arrived"})});
+ let firstResult;for(let i=0;i<100;i++){const response=await fetch(`${base}/api/projects/${first.id}/events?after=0`,{headers});firstResult=(await response.json()).project;if(firstResult.state==="AwaitingOwnerDecision")break;await new Promise((resolve)=>setTimeout(resolve,10));}
+ assert.equal(firstResult.state,"AwaitingOwnerDecision");assert.equal(firstResult.tasks[2].state,"Queued");assert.match(firstResult.finalReport,/no successful final report/i);assert.equal(firstResult.incidents[0].category,"PermissionDenial");assert.equal(children.length,2);
+ const cancelPaused=await fetch(`${base}/api/projects/${first.id}/cancel`,{method:"POST",headers});assert.equal(cancelPaused.status,200);
  const second=await start();await waitForChild(3);
  const cancel=await fetch(`${base}/api/projects/${second.id}/cancel`,{method:"POST",headers});assert.equal(cancel.status,200);assert.equal(children[2].killed,true);children[2].emit("close",1);
- const cancelled=await(await fetch(`${base}/api/projects/${second.id}/events?after=0`,{headers})).json();assert.equal(cancelled.project.state,"Cancelled");assert.match(cancelled.project.finalReport,/Project cancelled/);
+ const cancelled=await(await fetch(`${base}/api/projects/${second.id}/events?after=0`,{headers})).json();assert.equal(cancelled.project.state,"Cancelled");assert.equal(cancelled.project.tasks[0].state,"Cancelled");assert.match(cancelled.project.finalReport,/Project cancelled/);
 });
 
 

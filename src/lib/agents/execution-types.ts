@@ -1,7 +1,14 @@
 export const EXECUTION_STATES = ["Disconnected", "Idle", "Queued", "Running", "Completed", "Blocked", "Failed", "Cancelled"] as const;
 export type ExecutionState = (typeof EXECUTION_STATES)[number];
 export type ExecutionEvent = { type: string; [key: string]: unknown };
+export const PROJECT_AGENT_BEHAVIORS = ["SeatedIdle","StandingUp","WalkingToAgent","Talking","Listening","ReturningToDesk","SittingDown","Working","Reviewing","Blocked","ReportingProblem","WalkingToManager","WaitingForResolution","WalkingToOwner","PresentingReport","WaitingForOwner"] as const;
+export type ProjectAgentBehavior = (typeof PROJECT_AGENT_BEHAVIORS)[number];
 export type RunnerTask = { id: string; agentId: string; agentName: string; role: string; workstationId: string; state: ExecutionState; final: string; error: string; events: number; createdAt: string };
-export type ProjectTask = { id: string; stage: string; roleId: string; agentId: string; state: ExecutionState; dependencies: string[]; deliverable: string; error: string; events?: ExecutionEvent[] };
+export const PROJECT_STATES = ["Queued", "Planning", "Running", "Handoff", "Paused", "ReportingIncident", "AwaitingOwnerDecision", "Resuming", "Completed", "Failed", "Blocked", "Cancelled"] as const;
+export type ProjectState = (typeof PROJECT_STATES)[number];
+export type ProjectTask = { id: string; stage: string; roleId: string; agentId: string; state: ExecutionState; dependencies: string[]; reason?: string; deliverable: string; error: string; events?: ExecutionEvent[]; attempts?: number; ownerRetryCount?: number; attemptHistory?: { attempt: number; state: ExecutionState; error: string; completedAt: string }[] };
 export type ProjectDeliverable = { taskId: string; roleId: string; agentId: string; content: string };
-export type ProjectRecord = { id: string; objective: string; assignedAgentIds: string[]; currentStage: string; state: ExecutionState; tasks: ProjectTask[]; deliverables: ProjectDeliverable[]; events: number; finalReport: string; createdAt: string; completedAt: string | null };
+export type ProjectIncident = { id: string; projectId: string; agentId: string; roleId: string; taskId: string; stage: string; category: string; severity: "medium" | "high" | "critical"; evidence: string; explanation: string; recommendedAction: string; timestamp: string; resolutionStatus: string; attempt: number };
+export type ProjectPlanMode = "direct" | "specialist" | "multi-agent";
+export type ProjectPlan = { mode: ProjectPlanMode; summary: string; assignments: { roleId: string; agentId: string; reason: string; dependsOn: string[] }[] };
+export type ProjectRecord = { id: string; objective: string; assignedAgentIds: string[]; currentStage: string; state: ProjectState; plan?: ProjectPlan | null; tasks: ProjectTask[]; deliverables: ProjectDeliverable[]; incidents: ProjectIncident[]; currentIncidentId: string | null; events: number; finalReport: string; ownerInteractionRequired: boolean; createdAt: string; completedAt: string | null };
