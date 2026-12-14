@@ -5,38 +5,110 @@ import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { GAME_CONFIG } from "@/lib/game-config";
 
-export default memo(function CameraController({ target }: { target: React.RefObject<THREE.Group | null> }) {
+type Props = { target: React.RefObject<THREE.Group | null>; inputActive: React.RefObject<boolean>; suspended: React.RefObject<boolean>; sensitivity: number };
+
+export default memo(function CameraController({ target, inputActive, suspended, sensitivity }: Props) {
   const { camera, gl } = useThree();
   const spherical = useRef(new THREE.Spherical(GAME_CONFIG.cameraDistance, 1.3, Math.PI * 0.12));
   const goal = useRef(new THREE.Vector3());
   const look = useRef(new THREE.Vector3());
   const cameraOffset = useRef(new THREE.Vector3(0, GAME_CONFIG.cameraHeight, 0));
-  const lookOffset = useRef(new THREE.Vector3(0, 1.65, 0));
+  const lookOffset = useRef(new THREE.Vector3());
   const lookHeight = useRef(new THREE.Vector3(0, 1.65, 0));
   const dragging = useRef(false);
+  const fallback = useRef(false);
+  const wasLocked = useRef(false);
   const last = useRef({ x: 0, y: 0 });
+  const sensitivityRef = useRef(sensitivity);
+  sensitivityRef.current = sensitivity;
 
   useEffect(() => {
     const element = gl.domElement;
-    const down = (e: PointerEvent) => { if (e.button === 0) { dragging.current = true; last.current = { x: e.clientX, y: e.clientY }; element.setPointerCapture(e.pointerId); } };
-    const move = (e: PointerEvent) => {
-      if (!dragging.current) return;
-      spherical.current.theta -= (e.clientX - last.current.x) * 0.006;
-      spherical.current.phi = THREE.MathUtils.clamp(spherical.current.phi - (e.clientY - last.current.y) * 0.005, 0.45, 1.42);
-      last.current = { x: e.clientX, y: e.clientY };
+    const clearControls = () => window.dispatchEvent(new Event("game-input-clear"));
+    const setFallback = () => {
+      if (suspended.current) return;
+      fallback.current = true;
+      inputActive.current = true;
+    };
+    const down = (event: PointerEvent) => {
+      if (suspended.current || event.target !== element || event.button !== 0 || document.pointerLockElement === element) return;
+      dragging.current = true;
+      last.current = { x: event.clientX, y: event.clientY };
+      try {
+        if (!element.requestPointerLock) { setFallback(); return; }
+        const result = element.requestPointerLock();
+        if (result && typeof result.then === "function") result.catch(setFallback);
+      } catch { setFallback(); }
+    };
+    const move = (event: MouseEvent) => {
+      if (suspended.current) return;
+      let dx = 0; let dy = 0;
+      if (document.pointerLockElement === element) {
+        dx = event.movementX; dy = event.movementY;
+      } else if (fallback.current && dragging.current) {
+        dx = event.clientX - last.current.x; dy = event.clientY - last.current.y;
+        last.current = { x: event.clientX, y: event.clientY };
+      } else return;
+      spherical.current.theta -= dx * sensitivityRef.current;
+      spherical.current.phi = THREE.MathUtils.clamp(spherical.current.phi - dy * sensitivityRef.current, 0.45, 1.42);
     };
     const up = () => { dragging.current = false; };
-    const wheel = (e: WheelEvent) => { spherical.current.radius = THREE.MathUtils.clamp(spherical.current.radius + e.deltaY * 0.008, GAME_CONFIG.minZoom, GAME_CONFIG.maxZoom); };
-    element.addEventListener("pointerdown", down);
-    element.addEventListener("pointermove", move);
-    element.addEventListener("pointerup", up);
-    element.addEventListener("pointercancel", up);
-    element.addEventListener("wheel", wheel, { passive: true });
-    return () => { element.removeEventListener("pointerdown", down); element.removeEventListener("pointermove", move); element.removeEventListener("pointerup", up); element.removeEventListener("pointercancel", up); element.removeEventListener("wheel", wheel); };
-  }, [gl]);
+    const lockChange = () => {
+      const locked = document.pointerLockElement === element;
+      if (locked) {
+        fallback.current = false;
+        dragging.current = false;
+        inputActive.current = !suspended.current;
+        if (suspended.current) document.exitPointerLock();
+      } else if (wasLocked.current) {
+        inputActive.current = false;
+        fallback.current = false;
+        clearControls();
+      }
+      wasLocked.current = locked;
+    };
+    const lockError = () => setFallback();
+    const outsideDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !element.contains(event.target) && document.pointerLockElement !== element && fallback.current) {
+        inputActive.current = false;
+        dragging.current = false;
+        clearControls();
+      }
+    };
+    const blur = () => { inputActive.current = false; dragging.current = false; clearControls(); };
+    const visibility = () => { if (document.hidden) blur(); };
+    const wheel = (event: WheelEvent) => {
+      if (suspended.current) return;
+      event.preventDefault();
+      spherical.current.radius = THREE.MathUtils.clamp(spherical.current.radius + event.deltaY * 0.008, GAME_CONFIG.minZoom, GAME_CONFIG.maxZoom);
+    };
+    document.addEventListener("pointerdown", down);
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", up);
+    document.addEventListener("pointercancel", up);
+    document.addEventListener("pointerlockchange", lockChange);
+    document.addEventListener("pointerlockerror", lockError);
+    element.addEventListener("wheel", wheel, { passive: false });
+    window.addEventListener("pointerdown", outsideDown);
+    window.addEventListener("blur", blur);
+    document.addEventListener("visibilitychange", visibility);
+    return () => {
+      document.removeEventListener("pointerdown", down);
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", up);
+      document.removeEventListener("pointercancel", up);
+      document.removeEventListener("pointerlockchange", lockChange);
+      document.removeEventListener("pointerlockerror", lockError);
+      element.removeEventListener("wheel", wheel);
+      window.removeEventListener("pointerdown", outsideDown);
+      window.removeEventListener("blur", blur);
+      document.removeEventListener("visibilitychange", visibility);
+      if (document.pointerLockElement === element) document.exitPointerLock();
+    };
+  }, [gl, inputActive, suspended]);
 
   useFrame((_, delta) => {
-    if (!target.current) return;
+    if (!target.current || suspended.current) return;
     const dt = Math.min(delta, 0.05);
     const focus = target.current.position;
     goal.current.setFromSpherical(spherical.current).add(focus).add(cameraOffset.current);
