@@ -12,7 +12,7 @@ const KEY_MAP: Record<string, keyof MovementKeys> = {
   ShiftLeft: "run", ShiftRight: "run",
 };
 
-export function usePlayerControls() {
+export function usePlayerControls(gameInputActive: React.RefObject<boolean>) {
   const keys = useRef<MovementKeys>({ forward: false, backward: false, left: false, right: false, run: false });
 
   useEffect(() => {
@@ -25,7 +25,7 @@ export function usePlayerControls() {
     };
     const onKeyDown = (event: KeyboardEvent) => {
       const key = KEY_MAP[event.code];
-      if (!key || event.target instanceof HTMLElement && /INPUT|TEXTAREA|BUTTON/.test(event.target.tagName)) return;
+      if (!key || !gameInputActive.current || event.target instanceof HTMLElement && /INPUT|TEXTAREA|BUTTON/.test(event.target.tagName)) return;
       event.preventDefault();
       keys.current[key] = true;
     };
@@ -34,17 +34,20 @@ export function usePlayerControls() {
       if (key) keys.current[key] = false;
     };
     const onVisibilityChange = () => { if (document.hidden) clear(); };
+    const onWindowBlur = () => { gameInputActive.current = false; clear(); };
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
-    window.addEventListener("blur", clear);
+    window.addEventListener("blur", onWindowBlur);
+    window.addEventListener("game-input-clear", clear);
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
-      window.removeEventListener("blur", clear);
+      window.removeEventListener("blur", onWindowBlur);
+      window.removeEventListener("game-input-clear", clear);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, []);
+  }, [gameInputActive]);
 
   return keys;
 }

@@ -1,0 +1,92 @@
+[
+  {
+    "role": "project-manager",
+    "file": "/models/agents/project-manager.glb",
+    "bytes": 275012,
+    "triangles": 11820,
+    "primitives": 35,
+    "height": 1.985,
+    "clips": [
+      "Idle",
+      "Walk",
+      "Run",
+      "Sit",
+      "Work"
+    ]
+  },
+  {
+    "role": "security-engineer",
+    "file": "/models/agents/security-engineer.glb",
+    "bytes": 272044,
+    "triangles": 11696,
+    "primitives": 34,
+    "height": 2.064,
+    "clips": [
+      "Idle",
+      "Walk",
+      "Run",
+      "Sit",
+      "Work"
+    ]
+  },
+  {
+    "role": "software-engineer",
+    "file": "/models/agents/software-engineer.glb",
+    "bytes": 271232,
+    "triangles": 11648,
+    "primitives": 34,
+    "height": 2.064,
+    "clips": [
+      "Idle",
+      "Walk",
+      "Run",
+      "Sit",
+      "Work"
+    ]
+  },
+  {
+    "role": "ui-ux-designer",
+    "file": "/models/agents/ui-ux-designer.glb",
+    "bytes": 267744,
+    "triangles": 11480,
+    "primitives": 34,
+    "height": 1.985,
+    "clips": [
+      "Idle",
+      "Walk",
+      "Run",
+      "Sit",
+      "Work"
+    ]
+  },
+  {
+    "role": "tester",
+    "file": "/models/agents/tester.glb",
+    "bytes": 273308,
+    "triangles": 11760,
+    "primitives": 34,
+    "height": 2.019,
+    "clips": [
+      "Idle",
+      "Walk",
+      "Run",
+      "Sit",
+      "Work"
+    ]
+  },
+  {
+    "role": "ai-engineer",
+    "file": "/models/agents/ai-engineer.glb",
+    "bytes": 291276,
+    "triangles": 12684,
+    "primitives": 35,
+    "height": 2.064,
+    "clips": [
+      "Idle",
+      "Walk",
+      "Run",
+      "Sit",
+      "Work"
+    ]
+  }
+]
