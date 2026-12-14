@@ -5,6 +5,7 @@ import { Grid } from "@react-three/drei";
 import { GRAPHICS_SETTINGS, type GraphicsQuality } from "@/lib/game-config";
 import OfficeBuilding from "./OfficeBuilding";
 import Exterior from "./Exterior";
+import AgentKiosk from "./AgentKiosk";
 
 function World({ quality }: { quality: GraphicsQuality }) {
   const shadows = GRAPHICS_SETTINGS[quality].shadows;
@@ -17,6 +18,7 @@ function World({ quality }: { quality: GraphicsQuality }) {
     <Grid position={[0, -0.012, 0]} args={[150, 150]} cellSize={10} cellThickness={0.25} cellColor="#9aaea5" sectionSize={50} sectionThickness={0.45} sectionColor="#71877f" fadeDistance={72} fadeStrength={1} />
     <Exterior />
     <OfficeBuilding shadows={shadows} />
+    <AgentKiosk />
   </>;
 }
 

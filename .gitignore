@@ -15,6 +15,7 @@
 
 # next.js
 /.next/
+/.next-production/
 /out/
 
 # production
@@ -39,3 +40,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Local Pstack execution records and machine-specific evidence
+/.codex/
