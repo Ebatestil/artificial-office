@@ -5,6 +5,7 @@ import type { AgentRecord } from "@/lib/agents/agent-registry";
 import type { ExecutionEvent, ExecutionState, ProjectRecord, RunnerTask } from "@/lib/agents/execution-types";
 
 const RUNNER = "http://127.0.0.1:4179";
+const ACTIVE_PROJECT_STATES = ["Queued", "Planning", "Running", "Handoff", "Paused", "ReportingIncident", "AwaitingOwnerDecision", "Resuming", "Blocked"];
 async function jsonRequest(path: string, token: string, init: RequestInit = {}) {
   const response = await fetch(`${RUNNER}${path}`, { ...init, headers: { Authorization: `Bearer ${token}`, ...init.headers } });
   const body = await response.json().catch(() => ({ error: "Runner returned invalid data." }));
@@ -22,6 +23,8 @@ export function useCodexRunner(onState: (agentId: string, state: ExecutionState)
   const [workspace, setWorkspace] = useState("");
   const [task, setTask] = useState<RunnerTask | null>(null);
   const [project, setProject] = useState<ProjectRecord | null>(null);
+  const projectRef = useRef<ProjectRecord | null>(null);
+  const projectRevision = useRef("");
   const [projectEvents, setProjectEvents] = useState<ExecutionEvent[]>([]);
   const [taskOwnerId, setTaskOwnerId] = useState("");
   const [events, setEvents] = useState<ExecutionEvent[]>([]);
@@ -31,6 +34,7 @@ export function useCodexRunner(onState: (agentId: string, state: ExecutionState)
   const selectedAgent = useRef("");
   const taskOwner = useRef("");
   const activeToken = useRef("");
+  useEffect(() => { projectRef.current = project; }, [project]);
   const updateState = useCallback((next: ExecutionState) => {
     setState(next);
     const owner = taskOwner.current || selectedAgent.current;
@@ -56,14 +60,16 @@ export function useCodexRunner(onState: (agentId: string, state: ExecutionState)
         updateState(current.task.state as ExecutionState);
       }
       const currentProject = await jsonRequest("/api/projects/current", activeToken.current);
-      if (currentProject.project) { setProject(currentProject.project); projectOffset.current = 0; }
+      if (currentProject.project) { setProject(currentProject.project); setProjectEvents([]); projectOffset.current = 0; }
+      else if (project) { setProject(null); setProjectEvents([]); setError("The local runner has no saved project state. A runner restart may have cleared the prior workflow; verify status before resubmitting."); }
     } catch (cause) {
       activeToken.current = "";
       setConnected(false);
       updateState("Disconnected");
+      for(const id of projectRef.current?.assignedAgentIds??[])onState(id,"Disconnected");
       setError(cause instanceof Error ? cause.message : "Could not connect to local runner.");
     }
-  }, [token, updateState]);
+  }, [token, updateState, project, onState]);
   const disconnect = useCallback(() => {
     if (task && ["Queued", "Running"].includes(task.state)) return;
     activeToken.current = "";
@@ -112,11 +118,25 @@ export function useCodexRunner(onState: (agentId: string, state: ExecutionState)
       setProject(result.project);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not cancel project."); }
   }, [project]);
+  const resolveProject = useCallback(async (action: "retry" | "clarify", instructions: string, ownerConfirmedResolved = false) => {
+    if (!project) return false;
+    setError("");
+    try {
+      const result = await jsonRequest(`/api/projects/${project.id}/resolve`, activeToken.current, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, instructions, ownerConfirmedResolved }) });
+      setProject(result.project);
+      return true;
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Owner decision could not be applied."); return false; }
+  }, [project]);
   const ownerInteraction = useCallback(async () => {
     if (!project || !activeToken.current) return;
     try { const result = await jsonRequest(`/api/projects/${project.id}/owner-interaction`, activeToken.current, { method: "POST" }); setProject(result.project); }
     catch (cause) { setError(cause instanceof Error ? cause.message : "Could not record owner interaction."); }
   }, [project]);
+  const acknowledgeHandoff = useCallback(async (projectId:string,eventId:string,agentId:string,outcome:"arrived"|"navigation-failed") => {
+    if(!activeToken.current)return;
+    try { await jsonRequest(`/api/projects/${projectId}/handoffs/ack`,activeToken.current,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({eventId,agentId,outcome})}); }
+    catch (cause) { setError(cause instanceof Error?cause.message:"Handoff status could not be delivered to the local runner."); }
+  },[]);
   const taskId = task?.id;
   const taskState = task?.state;
   useEffect(() => {
@@ -127,8 +147,8 @@ export function useCodexRunner(onState: (agentId: string, state: ExecutionState)
         const result = await jsonRequest(`/api/tasks/${taskId}/events?after=${offset.current}`, activeToken.current);
         if (disposed) return;
         offset.current = result.next;
-        setTask(result.task);
-        setEvents((current) => [...current, ...result.events].slice(-120));
+        setTask((current) => current && current.id===result.task.id && current.events===result.task.events && current.state===result.task.state && current.final===result.task.final && current.error===result.task.error ? current : result.task);
+        if(result.events.length)setEvents((current) => [...current, ...result.events].slice(-120));
         updateState(result.task.state as ExecutionState);
         if (result.task.state === "Failed") setError(result.task.error || "Codex task failed.");
       } catch (cause) {
@@ -149,8 +169,11 @@ export function useCodexRunner(onState: (agentId: string, state: ExecutionState)
         const result = await jsonRequest(`/api/projects/${projectId}/events?after=${projectOffset.current}`, activeToken.current);
         if (disposed) return;
         projectOffset.current = result.next;
-        setProject(result.project);
-        setProjectEvents((current) => [...current, ...result.events].slice(-300));
+        const revision=`${result.project.id}:${result.project.events}`;
+        const changed=projectRevision.current!==revision;
+        if(changed){projectRevision.current=revision;setProject(result.project);}
+        if(result.events.length)setProjectEvents((current) => [...current, ...result.events].slice(-300));
+        if(!changed)return;
         const activeStage = result.project.tasks.find((item: ProjectRecord["tasks"][number]) => item.state === "Running");
         const agentStates = new Map<string, ExecutionState>();
         for (const item of result.project.tasks as ProjectRecord["tasks"]) {
@@ -160,14 +183,14 @@ export function useCodexRunner(onState: (agentId: string, state: ExecutionState)
         for (const [agentId, next] of agentStates) onState(agentId, next);
         if (activeStage) setState("Running");
         else if (["Completed", "Failed", "Blocked", "Cancelled"].includes(result.project.state)) setState(result.project.state as ExecutionState);
-      } catch (cause) {
-        if (!disposed) { setError(cause instanceof Error ? cause.message : "Project runner disconnected."); setConnected(false); }
+      } catch {
+        if (!disposed) { setError("Project runner disconnected. Current execution status is unknown; continuing execution is not confirmed."); setConnected(false); updateState("Disconnected"); for(const id of projectRef.current?.assignedAgentIds??[])onState(id,"Disconnected"); }
       }
     };
     void poll();
-    const timer = ["Queued", "Running"].includes(projectState ?? "") ? window.setInterval(() => void poll(), 700) : null;
+    const timer = ACTIVE_PROJECT_STATES.includes(projectState ?? "") ? window.setInterval(() => void poll(), 700) : null;
     return () => { disposed = true; if (timer !== null) window.clearInterval(timer); };
-  }, [connected, onState, projectId, projectState]);
+  }, [connected, onState, projectId, projectState, updateState]);
   const bindAgent = useCallback((id: string) => { selectedAgent.current = id; }, []);
-  return { token, setToken, connected, state, workspace, task, taskAgentId: task?.agentId ?? taskOwnerId, events, error, project, projectEvents, startProject, cancelProject, ownerInteraction, connect, disconnect, run, cancel, bindAgent };
+  return { token, setToken, connected, state, workspace, task, taskAgentId: task?.agentId ?? taskOwnerId, events, error, project, projectEvents, startProject, cancelProject, resolveProject, ownerInteraction, acknowledgeHandoff, connect, disconnect, run, cancel, bindAgent };
 }

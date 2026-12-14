@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   createAgentRecord, reassignAgentRecord, removeAgentRecord, renameAgentRecord,
-  type AgentRecord, type CreateAgentInput,
+  firstAvailableWorkstation, type AgentRecord, type CreateAgentInput,
 } from "@/lib/agents/agent-registry";
 import { readAgentRegistry, writeAgentRegistry } from "@/lib/agents/agent-storage";
 
@@ -30,5 +30,14 @@ export function useAgentRegistry() {
     if (!current || current.lifecycleStatus === status) return;
     commit(agentsRef.current.map((agent) => agent.id === id ? { ...agent, lifecycleStatus: status } : agent));
   }, [commit]);
+  useEffect(() => {
+    // React Strict Mode may replay mount effects. Read the latest committed
+    // roster so a replay cannot select the workstation just occupied by the
+    // first pass.
+    const current = agentsRef.current;
+    if (current.some((agent) => agent.roleId === "project-manager")) return;
+    const workstationId = firstAvailableWorkstation(current);
+    if (workstationId) create({ name: "Rudeus", roleId: "project-manager", workstationId });
+  }, [agents, create]);
   return { agents, create, rename, reassign, remove, setStatus, storageError };
 }

@@ -115,7 +115,13 @@ function Workstations(){
 
 export default memo(Workstations);
 
-export const FURNITURE_COLLIDERS = WORKSTATION_LAYOUT.map(({x,z,scale,executive})=>({
-  minX:x-(executive?4.9:3.55)*scale,maxX:x+(executive?4.9:3.55)*scale,
-  minZ:z-1.85*scale,maxZ:z+(executive?4.0:3.65)*scale,
-}));
+export const FURNITURE_COLLIDERS = WORKSTATION_LAYOUT.flatMap(({x,z,scale,executive})=>[
+  {
+    minX:x-(executive?4.5:3.15)*scale,maxX:x+(executive?4.5:3.15)*scale,
+    minZ:z-1.65*scale,maxZ:z+1.65*scale,
+  },
+  {
+    minX:x-0.72*scale,maxX:x+0.72*scale,
+    minZ:z+2.02*scale,maxZ:z+(executive?3.52:3.42)*scale,
+  },
+]);

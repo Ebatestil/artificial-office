@@ -1,0 +1,40 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+
+const base = process.env.OFFICE_CDP ?? "http://127.0.0.1:9223";
+const origin = process.env.OFFICE_URL ?? "http://localhost:3000";
+const durationMs = Number(process.env.OFFICE_CPU_PROFILE_MS ?? 10000);
+const output = process.env.OFFICE_ARTIFACTS ?? ".codex/pstack/runs/2026-12-14-office/artifacts-isolated";
+await fs.mkdir(output, { recursive: true });
+const response = await fetch(`${base}/json/new?about:blank`, { method: "PUT" });
+if (!response.ok) throw new Error(`Could not create Chrome tab: ${response.status}`);
+const target = await response.json();
+let id = 0;
+const pending = new Map();
+const ws = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise((resolve, reject) => { ws.addEventListener("open", resolve, { once:true }); ws.addEventListener("error", reject, { once:true }); });
+function send(method, params={}) { const requestId=++id; return new Promise((resolve,reject)=>{pending.set(requestId,{resolve,reject,method});ws.send(JSON.stringify({id:requestId,method,params}));const timer=setTimeout(()=>{if(pending.has(requestId)){pending.delete(requestId);reject(new Error(`${method} timed out`));}},60000);if (timer.unref) timer.unref();}); }
+ws.addEventListener("message",({data})=>{const item=JSON.parse(data);if(!item.id)return;const entry=pending.get(item.id);if(!entry)return;pending.delete(item.id);if(item.error)entry.reject(new Error(`${entry.method}: ${item.error.message}`));else entry.resolve(item.result);});
+const wait=(ms)=>new Promise((resolve)=>setTimeout(resolve,ms));
+const evaluate=async(expression)=>{const result=await send("Runtime.evaluate",{expression,returnByValue:true,awaitPromise:true});if(result.exceptionDetails)throw new Error(result.exceptionDetails.text);return result.result?.value;};
+await Promise.all([send("Page.enable"),send("Runtime.enable"),send("Performance.enable")]);
+await send("Page.setDeviceMetricsOverride",{width:1366,height:768,deviceScaleFactor:1,mobile:false});
+await send("Page.navigate",{url:origin});
+await wait(15000);
+const environment=await evaluate(`(()=>{const canvas=document.querySelector('canvas'),key=canvas&&Object.keys(canvas).find(k=>k.startsWith('__reactFiber$'));let node=key&&canvas[key],impl;for(;node;node=node.return)if(node.type?.name==='CanvasImpl')impl=node;let state;for(let h=impl?.memoizedState;h;h=h.next){const current=h.memoizedState?.current;if(current?.gl?.info&&current.scene&&current.camera)state=current}const ctx=state?.gl.getContext(),ext=ctx?.getExtension('WEBGL_debug_renderer_info');const root=state?.scene.children.map(o=>({type:o.type,name:o.name,position:o.position.toArray(),visible:o.visible,children:o.children.length,childTypes:o.children.slice(0,3).map(c=>c.type),r3f:o.__r3f?{type:o.__r3f.type,props:Object.keys(o.__r3f.props||{})}:null}));return{title:document.title,agents:JSON.parse(localStorage.getItem('artificial-office-agents:v1')||'{"agents":[]}').agents.length,gpu:ext?ctx.getParameter(ext.UNMASKED_RENDERER_WEBGL):ctx?.getParameter(ctx.RENDERER),sceneRoots:root}})()`);
+await send("Profiler.enable");
+await send("Profiler.setSamplingInterval",{interval:1000});
+const before=Object.fromEntries((await send("Performance.getMetrics")).metrics.map(m=>[m.name,m.value]));
+await send("Profiler.start");
+await wait(durationMs);
+const {profile}=await send("Profiler.stop");
+const after=Object.fromEntries((await send("Performance.getMetrics")).metrics.map(m=>[m.name,m.value]));
+const byFunction=new Map();
+for(const node of profile.nodes){const key=`${node.callFrame.functionName||"(anonymous)"} | ${String(node.callFrame.url||"").split("/").slice(-1)[0]}`;const current=byFunction.get(key)||{selfTime:0,hitCount:0};current.hitCount+=node.hitCount||0;byFunction.set(key,current);}
+const result={environment:{browser:(await fetch(`${base}/json/version`).then(r=>r.json())).Browser,origin,build:"development",viewport:"1366x768 CSS px, DPR 1",durationMs},scene:environment,processMetrics:{mainThreadTaskMs:((after.TaskDuration??0)-(before.TaskDuration??0))*1000,scriptMs:((after.ScriptDuration??0)-(before.ScriptDuration??0))*1000},profile};
+await fs.writeFile(path.join(output,"six-agent-cpu-profile.cpuprofile"),JSON.stringify(result));
+const top=[...byFunction.entries()].sort((a,b)=>b[1].hitCount-a[1].hitCount).slice(0,30).map(([name,value])=>({name,...value}));
+await fs.writeFile(path.join(output,"six-agent-cpu-profile-summary.json"),JSON.stringify({...result,profile:undefined,top},null,2));
+ws.close();
+await fetch(`${base}/json/close/${target.id}`).catch(()=>{});
+console.log(JSON.stringify({environment,processMetrics:result.processMetrics,top,artifact:path.join(output,"six-agent-cpu-profile.cpuprofile")},null,2));

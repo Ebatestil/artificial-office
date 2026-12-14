@@ -7,6 +7,10 @@ type GameHUDProps = {
   position: [number, number, number];
   quality: GraphicsQuality;
   onQualityChange: (quality: GraphicsQuality) => void;
+  fpsLimit: number;
+  onFpsLimitChange: (fps: number) => void;
+  postProcessing: boolean;
+  onPostProcessingChange: (enabled: boolean) => void;
   sensitivity: number;
   onSensitivityChange: (sensitivity: number) => void;
   development: boolean;
@@ -20,13 +24,15 @@ type GameHUDProps = {
   onPreviewAllChange: (enabled: boolean) => void;
   showPerformance: boolean;
   onTogglePerformance: () => void;
-  stats: { fps: number; frameTime: number; calls: number; triangles: number };
+  stats: { fps: number; frameTime: number; calls: number; triangles: number; heapMB:number|null; geometries:number; textures:number; activeAnimations:number };
   onReset: () => void;
   kioskNearby: boolean;
   workstationPrompt: string | null;
+  reportFallback?: string | null;
+  onReportFallback?: () => void;
 };
 
-export default function GameHUD({ position, quality, onQualityChange, sensitivity, onSensitivityChange, development, agentPreview, onAgentPreviewChange, previewRole, onPreviewRoleChange, previewAnimation, onPreviewAnimationChange, previewAll, onPreviewAllChange, showPerformance, onTogglePerformance, stats, onReset, kioskNearby, workstationPrompt }: GameHUDProps) {
+export default function GameHUD({ position, quality, onQualityChange, fpsLimit, onFpsLimitChange, postProcessing, onPostProcessingChange, sensitivity, onSensitivityChange, development, agentPreview, onAgentPreviewChange, previewRole, onPreviewRoleChange, previewAnimation, onPreviewAnimationChange, previewAll, onPreviewAllChange, showPerformance, onTogglePerformance, stats, onReset, kioskNearby, workstationPrompt, reportFallback, onReportFallback }: GameHUDProps) {
   return <>
     <header className="hud-header">
       <div className="brand-mark">AO</div>
@@ -42,7 +48,9 @@ export default function GameHUD({ position, quality, onQualityChange, sensitivit
       <div className="panel-divider" />
       <div className="panel-label">POSITION</div>
       <div className="coordinates"><span>X <b>{position[0].toFixed(1)}</b></span><span>Z <b>{position[2].toFixed(1)}</b></span></div>
-      <div className="quality-control"><label htmlFor="quality">Graphics</label><select id="quality" value={quality} onChange={(event) => onQualityChange(event.target.value as GraphicsQuality)}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></div>
+      <div className="quality-control"><label htmlFor="quality">Graphics</label><select id="quality" value={quality} onChange={(event) => onQualityChange(event.target.value as GraphicsQuality)}><option value="performance">Performance</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="auto">Auto</option></select></div>
+      <div className="quality-control"><label htmlFor="fps-limit">Frame limit</label><select id="fps-limit" value={fpsLimit} onChange={(event) => onFpsLimitChange(Number(event.target.value))}><option value={30}>30 FPS</option><option value={45}>45 FPS</option><option value={60}>60 FPS</option><option value={0}>Unlimited</option></select></div>
+      <label className="quality-control" htmlFor="post-processing"><span>Color effects</span><input id="post-processing" type="checkbox" checked={postProcessing} onChange={(event) => onPostProcessingChange(event.target.checked)} /></label>
       <div className="quality-control"><label htmlFor="sensitivity">Sensitivity</label><input id="sensitivity" style={{ width: 96 }} type="range" min="0.0005" max="0.006" step="0.0005" value={sensitivity} onChange={(event) => onSensitivityChange(Number(event.target.value))} /></div>
       <button className="performance-toggle" onClick={onTogglePerformance} aria-pressed={showPerformance}>{showPerformance ? "Hide" : "Show"} performance</button>
       {development && <button className="performance-toggle" onClick={() => onAgentPreviewChange(!agentPreview)} aria-pressed={agentPreview}>{agentPreview ? "Hide" : "Preview"} agents</button>}
@@ -57,6 +65,7 @@ export default function GameHUD({ position, quality, onQualityChange, sensitivit
     <div className="hud-footer"><span><i className="status-dot" /> SANDBOX ACTIVE</span><span>WALK A LITTLE</span></div>
     {kioskNearby&&<div className="pointer-events-none absolute bottom-16 left-1/2 z-20 -translate-x-1/2 rounded-xl border border-cyan-300/35 bg-[#071522]/90 px-5 py-3 text-sm font-semibold text-cyan-100 shadow-lg"><kbd className="mr-2 border-cyan-300/40 bg-cyan-300/10 text-cyan-100">E</kbd>Interact with Agent Kiosk</div>}
     {!kioskNearby&&workstationPrompt&&<div className="pointer-events-none absolute bottom-16 left-1/2 z-20 -translate-x-1/2 rounded-xl border border-cyan-300/35 bg-[#071522]/90 px-5 py-3 text-sm font-semibold text-cyan-100 shadow-lg">{workstationPrompt}</div>}
-    {showPerformance && <div className="performance-panel"><strong>PERFORMANCE</strong><span>{stats.fps} FPS · {stats.frameTime.toFixed(1)} ms</span><span>{stats.calls} draw calls · {stats.triangles.toLocaleString()} triangles</span><span>Graphics: {quality}</span></div>}
+    {reportFallback&&onReportFallback&&<button onClick={onReportFallback} className="absolute bottom-28 left-1/2 z-30 -translate-x-1/2 rounded-xl border border-amber-300/35 bg-[#071522]/95 px-5 py-3 text-sm font-semibold text-amber-100 shadow-lg">{reportFallback}</button>}
+    {showPerformance && <div className="performance-panel"><strong>PERFORMANCE</strong><span>{stats.fps} FPS | {stats.frameTime.toFixed(1)} ms</span><span>{stats.calls} draw calls | {stats.triangles.toLocaleString()} triangles</span><span>{stats.activeAnimations} moving/working agents</span><span>{stats.heapMB===null?"JS heap unavailable":`JS heap ${stats.heapMB} MB`}</span><span>{stats.geometries} geometries | {stats.textures} textures</span><span>Graphics: {quality}</span></div>}
   </>;
 }

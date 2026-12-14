@@ -8,12 +8,12 @@ import { usePlayerControls } from "@/hooks/usePlayerControls";
 import CharacterModel from "./CharacterModel";
 import { FURNITURE_COLLIDERS } from "./Workstations";
 
-const PLAYER_RADIUS = 0.48;
+const FURNITURE_CLEARANCE = 0.16;
 function hitsFurniture(x: number, z: number) {
   const kiosk = AGENT_KIOSK.collision;
-  if (x > kiosk.minX - PLAYER_RADIUS && x < kiosk.maxX + PLAYER_RADIUS && z > kiosk.minZ - PLAYER_RADIUS && z < kiosk.maxZ + PLAYER_RADIUS) return true;
+  if (x > kiosk.minX - FURNITURE_CLEARANCE && x < kiosk.maxX + FURNITURE_CLEARANCE && z > kiosk.minZ - FURNITURE_CLEARANCE && z < kiosk.maxZ + FURNITURE_CLEARANCE) return true;
   for (const collider of FURNITURE_COLLIDERS) {
-    if (x > collider.minX - PLAYER_RADIUS && x < collider.maxX + PLAYER_RADIUS && z > collider.minZ - PLAYER_RADIUS && z < collider.maxZ + PLAYER_RADIUS) return true;
+    if (x > collider.minX - FURNITURE_CLEARANCE && x < collider.maxX + FURNITURE_CLEARANCE && z > collider.minZ - FURNITURE_CLEARANCE && z < collider.maxZ + FURNITURE_CLEARANCE) return true;
   }
   return false;
 }
