@@ -10,6 +10,36 @@ function fakeChild(){const child=new EventEmitter();child.pid=12345;child.stdout
 async function fixture(t){const child=fakeChild();let killed=false,captured=null;const runner=await createRunner({port:0,entry:"codex-test",login:true,spawnProcess:(exe,args,options)=>{captured={exe,args,options};return child;},stopProcess:()=>{killed=true;child.killed=true;}});const address=await runner.listen();const base=`http://127.0.0.1:${address.port}`;const headers={Origin:"http://localhost:3000","Content-Type":"application/json",Authorization:`Bearer ${runner.token}`};t.after(()=>new Promise((resolve)=>runner.server.close(resolve)));return{runner,child,base,headers,killed:()=>killed,captured:()=>captured};}
 
 test("unauthorized task request is rejected",async(t)=>{const{base}=await fixture(t);const response=await fetch(`${base}/api/status`,{headers:{Origin:"http://localhost:3000"}});assert.equal(response.status,401);});
+test("model choices are visible before pairing only to the local app",async(t)=>{const{base}=await fixture(t);const local=await fetch(`${base}/api/models`,{headers:{Origin:"http://localhost:3000"}});assert.equal(local.status,200);assert.ok(Array.isArray((await local.json()).models));const other=await fetch(`${base}/api/models`,{headers:{Origin:"https://bad.example"}});assert.equal(other.status,403);});
+
+test("Project Manager chat writes in the workspace and resumes one conversation",async(t)=>{
+ const children=[],argsSeen=[];
+ const runner=await createRunner({port:0,entry:"codex-test",login:true,spawnProcess:(_exe,args)=>{argsSeen.push(args);const child=fakeChild();children.push(child);return child;},stopProcess:()=>{}});
+ const address=await runner.listen(),base=`http://127.0.0.1:${address.port}`,headers={Origin:"http://localhost:3000","Content-Type":"application/json",Authorization:`Bearer ${runner.token}`};
+ t.after(()=>new Promise((resolve)=>runner.server.close(resolve)));
+ const first=await fetch(`${base}/api/chat`,{method:"POST",headers,body:JSON.stringify({message:"Create flower.html with a flower heading."})});
+ assert.equal(first.status,202);
+ assert.ok(argsSeen[0].includes("workspace-write"));
+ assert.ok(argsSeen[0].some(arg=>arg.includes('office_git={tool_timeout_sec=600,default_tools_approval_mode="approve"')));
+ assert.ok(!argsSeen[0].includes('--dangerously-bypass-approvals-and-sandbox'));
+ assert.ok(!argsSeen[0].includes("--ephemeral"));
+ const busy=await fetch(`${base}/api/chat`,{method:"POST",headers,body:JSON.stringify({message:"Another request"})});
+ assert.equal(busy.status,409);
+ children[0].stdout.write(`${JSON.stringify({type:"thread.started",thread_id:"12345678-1234-1234-1234-123456789abc"})}\n${JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"I made flower.html."}})}\n${JSON.stringify({type:"turn.completed",status:"completed"})}\n`);
+ children[0].emit("close",0);
+ const finished=await(await fetch(`${base}/api/chat`,{headers})).json();
+ assert.equal(finished.chat.state,"Idle");
+ assert.equal(finished.chat.messages.at(-1).text,"I made flower.html.");
+ const second=await fetch(`${base}/api/chat`,{method:"POST",headers,body:JSON.stringify({message:"Now make the flower pink."})});
+ assert.equal(second.status,202);
+ assert.deepEqual(argsSeen[1].slice(0,3),["codex-test","exec","resume"]);
+ assert.ok(argsSeen[1].includes("12345678-1234-1234-1234-123456789abc"));
+ assert.ok(argsSeen[1].some(arg=>arg.includes('office_git={tool_timeout_sec=600,default_tools_approval_mode="approve"')));
+ children[1].stdout.write(`${JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"The flower is pink."}})}\n${JSON.stringify({type:"turn.completed",status:"completed"})}\n`);
+ children[1].emit("close",0);
+ const history=await(await fetch(`${base}/api/chat`,{headers})).json();
+ assert.equal(history.chat.messages.length,4);
+});
 
 test("only one Codex task is active and arguments enforce sandbox plus native-only tools",async(t)=>{const{base,headers,killed,captured}=await fixture(t);const start=await fetch(`${base}/api/tasks`,{method:"POST",headers,body:JSON.stringify(taskBody({agentId:"agent-test-1",prompt:"Inspect files only."}))});assert.equal(start.status,202);const body=await start.json();assert.equal(body.task.state,"Queued");assert.equal(captured().options.shell,false);assert.ok(captured().args.includes("read-only"));assert.ok(captured().args.includes("--json"));assert.ok(captured().args.includes("--ephemeral"));assert.ok(captured().args.includes('approval_policy="never"'));assert.ok(captured().args.includes('web_search="disabled"'));assert.ok(captured().args.includes("mcp_servers={}"));assert.ok(!captured().args.includes("--ignore-rules"));assert.ok(!captured().args.includes("--dangerously-bypass-approvals-and-sandbox"));const second=await fetch(`${base}/api/tasks`,{method:"POST",headers,body:JSON.stringify(taskBody({agentId:"agent-test-2",prompt:"Another task."}))});assert.equal(second.status,409);const cancel=await fetch(`${base}/api/tasks/${body.task.id}/cancel`,{method:"POST",headers});assert.equal(cancel.status,200);assert.equal((await cancel.json()).task.state,"Cancelled");assert.equal(killed(),true);});
 
@@ -212,4 +242,29 @@ test("MCP and web search JSONL events are blocked",async(t)=>{
  assert.equal(result.state,"Blocked");
  assert.match(result.error,/external MCP/);
  assert.equal(killed(),true);
+});
+
+
+test("PM delegates a registered worker and publishes actual execution events", async t => {
+ const children=[], calls=[];
+ const runner=await createRunner({port:0,entry:"codex-test",login:true,spawnProcess:(_exe,args)=>{calls.push(args);const child=fakeChild();children.push(child);return child;},stopProcess:child=>{child.killed=true;child.emit("close",1);}});
+ const address=await runner.listen(),base=`http://127.0.0.1:${address.port}`,headers={Origin:"http://localhost:3000","Content-Type":"application/json",Authorization:`Bearer ${runner.token}`};
+ t.after(()=>new Promise(resolve=>runner.server.close(resolve)));
+ const team=[{id:"engineer",name:"Jarvis",roleId:"software-engineer",workstationId:"west-02"}];
+ assert.equal((await fetch(`${base}/api/chat`,{method:"POST",headers,body:JSON.stringify({message:"Build a page",team})})).status,202);
+ const config=calls[0].find(arg=>arg.includes("OFFICE_WORKER_TURN="));
+ const turn=config.match(/OFFICE_WORKER_TURN="([a-f0-9]+)"/)[1];
+ const invalid=await fetch(`${base}/api/chat/delegate`,{method:"POST",headers,body:JSON.stringify({turn,agentId:"unknown",task:"Build"})}); assert.equal(invalid.status,400);
+ const pending=fetch(`${base}/api/chat/delegate`,{method:"POST",headers,body:JSON.stringify({turn,agentId:"engineer",task:"Build a page"})});
+ for(let i=0;i<50&&children.length<2;i++)await new Promise(resolve=>setTimeout(resolve,10));
+ assert.equal(children.length,2); assert.ok(calls[1].includes("workspace-write"));
+ let chat=(await(await fetch(`${base}/api/chat`,{headers})).json()).chat;
+ assert.equal(chat.workers.engineer,"Running"); assert.equal(chat.workerEvents.at(-1).type,"TaskStarted");
+ children[1].stdout.write(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"Created page."}})+"\n"+JSON.stringify({type:"turn.completed"})+"\n");children[1].emit("close",0);
+ const result=await(await pending).json();assert.equal(result.state,"Completed");assert.equal(result.report,"Created page.");
+ chat=(await(await fetch(`${base}/api/chat`,{headers})).json()).chat;assert.equal(chat.workerEvents.at(-1).type,"TaskCompleted");
+ const cancelled=fetch(`${base}/api/chat/delegate`,{method:"POST",headers,body:JSON.stringify({turn,agentId:"engineer",task:"More work"})});
+ for(let i=0;i<50&&children.length<3;i++)await new Promise(resolve=>setTimeout(resolve,10));
+ await fetch(`${base}/api/chat/cancel`,{method:"POST",headers});assert.equal((await(await cancelled).json()).state,"Failed");assert.equal(children[2].killed,true);
+ assert.equal((await fetch(`${base}/api/chat/delegate`,{method:"POST",headers,body:JSON.stringify({turn,agentId:"engineer",task:"Stale"})})).status,409);
 });

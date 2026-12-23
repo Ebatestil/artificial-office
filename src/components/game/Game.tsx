@@ -8,15 +8,16 @@ import World from "./World";
 import CameraController from "./CameraController";
 import AgentPreview from "./AgentPreview";
 import AgentController from "./AgentController";
+import AgentNameplate, { type AgentNameplateRegistry } from "./AgentNameplate";
 import AgentManagementModal from "@/components/ui/AgentManagementModal";
 import AgentTaskModal from "@/components/ui/AgentTaskModal";
-import ProjectManagerModal from "@/components/ui/ProjectManagerModal";
+import ProjectManagerChat from "@/components/ui/ProjectManagerChat";
 import AnimationPlayground from "@/components/ui/AnimationPlayground";
 import { useKioskInteraction } from "@/hooks/useKioskInteraction";
 import { useAgentRegistry } from "@/hooks/useAgentRegistry";
 import { useCodexRunner } from "@/hooks/useCodexRunner";
 import GameHUD from "@/components/ui/GameHUD";
-import { AGENT_WORKSTATIONS, EXECUTIVE_STANDING_POINT, FPS_LIMIT_STORAGE_KEY, GAME_CONFIG, getWorkstationAnchors, GRAPHICS_SETTINGS, INITIAL_POSITION, MOUSE_SENSITIVITY_STORAGE_KEY, POST_PROCESSING_STORAGE_KEY, QUALITY_STORAGE_KEY, type GraphicsQuality } from "@/lib/game-config";
+import { AGENT_WORKSTATIONS, EXECUTIVE_CHAIR_APPROACH, EXECUTIVE_STANDING_POINT, FPS_LIMIT_STORAGE_KEY, GAME_CONFIG, getWorkstationAnchors, GRAPHICS_SETTINGS, INITIAL_POSITION, MOUSE_SENSITIVITY_STORAGE_KEY, POST_PROCESSING_STORAGE_KEY, QUALITY_STORAGE_KEY, type GraphicsQuality } from "@/lib/game-config";
 import { AGENT_ANIMATIONS, AGENT_ROLE_IDS, type AgentAnimation, type AgentRoleId } from "@/lib/agent-roles";
 import type { ExecutionState, ProjectRecord } from "@/lib/agents/execution-types";
 
@@ -61,27 +62,32 @@ const RendererSettings = memo(function RendererSettings({ enabled, onStats }: { 
 });
 
 const FrameLimiter = memo(function FrameLimiter({ fps, enabled }: { fps: number; enabled: boolean }) {
-  const { invalidate } = useThree();
-  const timer = useRef<number | null>(null);
-  const lastFrame = useRef(0);
-  useFrame(() => {
-    if (!enabled || fps <= 0 || timer.current !== null) return;
-    const now = performance.now();
-    const wait = Math.max(0, 1000 / fps - (now - lastFrame.current));
-    timer.current = window.setTimeout(() => {
-      lastFrame.current = performance.now();
-      timer.current = null;
-      invalidate();
-    }, wait);
-  }, -2);
-  useEffect(() => () => { if (timer.current !== null) window.clearTimeout(timer.current); }, []);
+  const { advance } = useThree();
+  useEffect(() => {
+    if (!enabled || fps <= 0) return;
+    const interval = 1000 / fps;
+    let nextFrame = 0;
+    let request = 0;
+    const tick = (timestamp: number) => {
+      if (nextFrame === 0 || timestamp + 0.25 >= nextFrame) {
+        advance(timestamp);
+        nextFrame = nextFrame === 0 ? timestamp + interval : nextFrame + interval;
+        if (nextFrame < timestamp - interval) nextFrame = timestamp + interval;
+      }
+      request = window.requestAnimationFrame(tick);
+    };
+    request = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(request);
+  }, [advance, enabled, fps]);
   return null;
 });
 
 export default function Game() {
   const player = useRef<THREE.Group>(null);
+  const [nameplates] = useState<AgentNameplateRegistry>(() => new Map());
   const gameInputActive = useRef(false);
   const [position, setPosition] = useState<[number, number, number]>(INITIAL_POSITION);
+  const [seated, setSeated] = useState(false);
   const [resetToken, setResetToken] = useState(0);
   const [quality, setQuality] = useState<GraphicsQuality>("low");
   const [fpsLimit, setFpsLimit] = useState(() => {
@@ -103,6 +109,9 @@ export default function Game() {
   const [simulationPreview,setSimulationPreview]=useState<{role:AgentRoleId|null;animation:AgentAnimation|null;speed:number}>({role:null,animation:null,speed:1});
   const [stats, setStats] = useState<PerformanceStats>({ fps: 0, frameTime: 0, calls: 0, triangles: 0, heapMB: null, geometries: 0, textures: 0, activeAnimations: 0 });
   const [taskAgentId, setTaskAgentId] = useState<string | null>(null);
+  const [ownerChatRequest, setOwnerChatRequest] = useState<number | null>(null);
+  const [ownerChatError, setOwnerChatError] = useState(false);
+  const ownerChatSequence = useRef(0);
   const [executionStates, setExecutionStates] = useState<Record<string, ExecutionState>>({});
   const kiosk = useKioskInteraction(position, gameInputActive);
   const { suspend: suspendGame } = kiosk;
@@ -114,6 +123,9 @@ export default function Game() {
   const { bindAgent, ownerInteraction, acknowledgeHandoff } = runner;
   const ownerReportReady = !!runner.project?.ownerInteractionRequired && ["Completed", "AwaitingOwnerDecision"].includes(runner.project.state);
   const managerAgent = agents.find((agent) => agent.roleId === "project-manager");
+  const latestChatReply = runner.chat.messages.at(-1);
+  const managerSpeech = managerAgent && (runner.chat.state === "Running" || latestChatReply?.role === "assistant") ? [{ id: `pm-chat-${runner.chat.messages.length}-${runner.chat.state}`, type: "OwnerInteraction", agentId: managerAgent.id, speech: runner.chat.state === "Running" ? "I'm working on that now." : latestChatReply?.text.slice(0, 100) }] : [];
+  const chairNearby = !seated && Math.hypot(position[0] - EXECUTIVE_CHAIR_APPROACH[0], position[2] - EXECUTIVE_CHAIR_APPROACH[2]) < 2.5;
   const managerNavigationBlocked = managerAgent?.lifecycleStatus === "Blocked";
   const nearbyAgent = agents.map((agent) => {
     const station = AGENT_WORKSTATIONS.find((item) => item.id === agent.workstationId)!;
@@ -131,7 +143,7 @@ export default function Game() {
   const onPosition = useCallback((next: [number, number, number]) => setPosition(next), []);
   const onSimulationPreview=useCallback((role:AgentRoleId|null,animation:AgentAnimation|null,speed:number)=>setSimulationPreview({role,animation,speed}),[]);
   const onStats = useCallback((next: Omit<PerformanceStats,"activeAnimations">) => { if(showPerformance)setStats({...next,activeAnimations:agents.filter(agent=>["Arriving","Navigating","Relocating"].includes(agent.lifecycleStatus)||executionStates[agent.id]==="Running").length}); if(quality==="auto")setAutoDpr(current=>next.fps<32?Math.max(.55,current-.1):next.fps>56?Math.min(1.1,current+.05):current); }, [agents,executionStates,quality,showPerformance]);
-  const reset = useCallback(() => { setPosition(INITIAL_POSITION); setResetToken((value) => value + 1); }, []);
+  const reset = useCallback(() => { setSeated(false); setPosition(INITIAL_POSITION); setResetToken((value) => value + 1); }, []);
   const rendererSettings = GRAPHICS_SETTINGS[quality];
 
   useEffect(() => {
@@ -185,7 +197,24 @@ export default function Game() {
     if (agents.find((agent) => agent.id === id)?.roleId === "project-manager") void ownerInteraction();
     setTaskAgentId(id);
   }, [agents, bindAgent, ownerInteraction, suspendGame]);
+  const summonManager = useCallback(() => {
+    if (ownerChatRequest !== null || taskAgentId) return;
+    setOwnerChatError(false);
+    setOwnerChatRequest(++ownerChatSequence.current);
+  }, [ownerChatRequest, taskAgentId]);
+  const previousChatState = useRef(runner.chat.state);
+  useEffect(() => {
+    const previous = previousChatState.current;
+    previousChatState.current = runner.chat.state;
+    if (previous === "Running" && runner.chat.state === "Idle" && seated && !taskAgentId && managerAgent) summonManager();
+  }, [runner.chat.state, seated, taskAgentId, managerAgent, summonManager]);
+  const onOwnerChatArrival = useCallback((id: string, request: number, arrived: boolean) => {
+    if (request !== ownerChatSequence.current) return;
+    if (arrived) openTask(id);
+    else { setOwnerChatError(true); setOwnerChatRequest(null); }
+  }, [openTask]);
   const closeTask = useCallback(() => {
+    setOwnerChatRequest(null);
     setTaskAgentId(null); suspendGame(false); gameInputActive.current = false;
     window.dispatchEvent(new Event("game-input-clear"));
   }, [suspendGame]);
@@ -193,28 +222,35 @@ export default function Game() {
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (event.code === "Escape" && taskAgentId) { event.preventDefault(); closeTask(); return; }
-      if (event.code !== "KeyE" || event.repeat || !nearbyAgent || kiosk.isOpen || taskAgentId) return;
-      if (event.target instanceof HTMLElement && /INPUT|TEXTAREA|SELECT|BUTTON/.test(event.target.tagName)) return;
-      event.preventDefault(); openTask(nearbyAgent.id);
+      if (event.target instanceof HTMLElement && (/INPUT|TEXTAREA|SELECT/.test(event.target.tagName) || event.target.isContentEditable)) return;
+      if (event.code === "KeyF" && !event.repeat && !kiosk.isOpen && !taskAgentId && (seated || chairNearby)) {
+        event.preventDefault(); setSeated((current) => !current); return;
+      }
+      if (event.code !== "KeyE" || event.repeat || kiosk.isOpen || taskAgentId) return;
+      if (seated && managerAgent) { event.preventDefault(); summonManager(); return; }
+      if (nearbyAgent) { event.preventDefault(); openTask(nearbyAgent.id); }
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  }, [closeTask, kiosk.isOpen, nearbyAgent, openTask, taskAgentId]);
+  }, [chairNearby, closeTask, kiosk.isOpen, managerAgent, nearbyAgent, openTask, seated, summonManager, taskAgentId]);
 
   return <main className="game-shell">
-    <Canvas className={postProcessing ? "post-processed" : undefined} frameloop={kiosk.isOpen||!pageVisible||fpsLimit>0 ? "demand" : "always"} shadows={rendererSettings.shadows ? "percentage" : false} dpr={quality==="auto"?autoDpr:rendererSettings.dpr} camera={{ position: [0, 5, 8], fov: 52 }} gl={createGameRenderer}>
+    <Canvas className={postProcessing ? "post-processed" : undefined} frameloop={kiosk.isOpen||!pageVisible ? "demand" : fpsLimit>0 ? "never" : "always"} shadows={rendererSettings.shadows ? "percentage" : false} dpr={quality==="auto"?autoDpr:rendererSettings.dpr} camera={{ position: [0, 5, 8], fov: 52 }} gl={createGameRenderer}>
       <FrameLimiter fps={fpsLimit} enabled={!kiosk.isOpen&&pageVisible&&fpsLimit>0} />
       <RendererSettings enabled={showPerformance||quality==="auto"} onStats={onStats} />
       <World quality={quality} />
-      {agents.map((agent, index) => <AgentController key={agent.id} agent={agent} index={index} spawned={spawnedAgents.includes(agent.id)} executionState={executionStates[agent.id] ?? "Disconnected"} project={playgroundOpen ? SIMULATION_PROJECT : runner.project} workflowEvents={playgroundOpen ? simulationEvents : runner.projectEvents} team={agents} hideNameplates={kiosk.isOpen} simulation={playgroundOpen} animationOverride={playgroundOpen && simulationPreview.role===agent.roleId ? simulationPreview.animation : null} speedMultiplier={simulationPreview.speed} onHandoffAck={playgroundOpen?()=>{}:acknowledgeHandoff} onStatus={playgroundOpen?()=>{}:setStatus} onDeparted={playgroundOpen?()=>{}:departAgent} />)}
-      <Player key={resetToken} ref={player} resetToken={resetToken} onPosition={onPosition} shadows={rendererSettings.shadows} inputActive={gameInputActive} suspended={kiosk.suspended} />
-      <CameraController target={player} inputActive={gameInputActive} suspended={kiosk.suspended} sensitivity={sensitivity} />
+      {agents.map((agent, index) => <AgentController key={agent.id} agent={agent} index={index} spawned={spawnedAgents.includes(agent.id)} executionState={runner.chat.workers?.[agent.id] ?? executionStates[agent.id] ?? "Disconnected"} project={playgroundOpen ? SIMULATION_PROJECT : runner.project} workflowEvents={playgroundOpen ? simulationEvents : [...runner.projectEvents, ...(runner.chat.workerEvents ?? [])]} team={agents} nameplates={nameplates} ownerChatRequest={agent.roleId==="project-manager"?ownerChatRequest:null} onOwnerChatArrival={onOwnerChatArrival} simulation={playgroundOpen} animationOverride={playgroundOpen && simulationPreview.role===agent.roleId ? simulationPreview.animation : null} speedMultiplier={simulationPreview.speed} onHandoffAck={playgroundOpen?()=>{}:acknowledgeHandoff} onStatus={playgroundOpen?()=>{}:setStatus} onDeparted={playgroundOpen?()=>{}:departAgent} />)}
+      <Player key={resetToken} ref={player} resetToken={resetToken} onPosition={onPosition} shadows={rendererSettings.shadows} seated={seated} inputActive={gameInputActive} suspended={kiosk.suspended} />
+      <CameraController target={player} inputActive={gameInputActive} suspended={kiosk.suspended} seated={seated} sensitivity={sensitivity} />
       {DEVELOPMENT && agentPreview && !kiosk.isOpen && <AgentPreview role={previewRole} animation={previewAnimation} showAll={previewAll} shadows={rendererSettings.shadows} />}
     </Canvas>
-    <GameHUD position={position} quality={quality} onQualityChange={changeQuality} fpsLimit={fpsLimit} onFpsLimitChange={changeFpsLimit} postProcessing={postProcessing} onPostProcessingChange={changePostProcessing} sensitivity={sensitivity} onSensitivityChange={changeSensitivity} development={DEVELOPMENT} agentPreview={agentPreview} onAgentPreviewChange={setAgentPreview} previewRole={previewRole} onPreviewRoleChange={setPreviewRole} previewAnimation={previewAnimation} onPreviewAnimationChange={setPreviewAnimation} previewAll={previewAll} onPreviewAllChange={setPreviewAll} showPerformance={showPerformance} onTogglePerformance={() => setShowPerformance((value) => !value)} stats={stats} onReset={reset} kioskNearby={kiosk.nearby} workstationPrompt={nearbyAgent ? nearbyAgent.roleId === "project-manager" && ownerReportReady ? "[E] Review Project Manager report" : `[E] Interact with ${nearbyAgent.name}` : null} reportFallback={ownerReportReady&&managerNavigationBlocked&&!taskAgentId&&!kiosk.isOpen?runner.project?.state==="Completed"?"Open Project Manager report":"Open incident decision terminal":null} onReportFallback={managerAgent?()=>openTask(managerAgent.id):undefined} />
+    <div className="agent-nameplate-layer" style={{ display: kiosk.isOpen ? "none" : "block" }}>
+      {agents.map(agent => <AgentNameplate key={agent.id} agent={agent} events={playgroundOpen ? simulationEvents : [...runner.projectEvents, ...(runner.chat.workerEvents ?? []), ...managerSpeech]} executionStatus={agent.roleId==="project-manager"&&runner.chat.state==="Running"?"Working":runner.chat.workers?.[agent.id]??executionStates[agent.id] ?? "Disconnected"} registry={nameplates} />)}
+    </div>
+    <GameHUD position={position} quality={quality} onQualityChange={changeQuality} fpsLimit={fpsLimit} onFpsLimitChange={changeFpsLimit} postProcessing={postProcessing} onPostProcessingChange={changePostProcessing} sensitivity={sensitivity} onSensitivityChange={changeSensitivity} development={DEVELOPMENT} agentPreview={agentPreview} onAgentPreviewChange={setAgentPreview} previewRole={previewRole} onPreviewRoleChange={setPreviewRole} previewAnimation={previewAnimation} onPreviewAnimationChange={setPreviewAnimation} onPreviewAllChange={setPreviewAll} previewAll={previewAll} showPerformance={showPerformance} onTogglePerformance={() => setShowPerformance((value) => !value)} stats={stats} onReset={reset} kioskNearby={kiosk.nearby} chairPrompt={seated ? managerAgent ? ownerChatRequest!==null ? "Project Manager is coming to your desk…" : ownerChatError ? "Project Manager could not reach your desk · [E] Retry" : "[F] Stand up · [E] Talk to Project Manager" : "[F] Stand up" : chairNearby ? "[F] Sit at your desk" : null} onChairTalk={seated&&managerAgent&&ownerChatRequest===null?summonManager:undefined} workstationPrompt={nearbyAgent ? nearbyAgent.roleId === "project-manager" && ownerReportReady ? "[E] Review Project Manager report" : `[E] Interact with ${nearbyAgent.name}` : null} reportFallback={ownerReportReady&&managerNavigationBlocked&&!taskAgentId&&!kiosk.isOpen?runner.project?.state==="Completed"?"Open Project Manager report":"Open incident decision terminal":null} onReportFallback={managerAgent?()=>openTask(managerAgent.id):undefined} />
     {DEVELOPMENT && <div className="playground-dock"><AnimationPlayground agents={agents} active={playgroundOpen} disabled={projectActive||!!runner.task&&["Queued","Running"].includes(runner.task.state)} onActiveChange={(enabled)=>{if((projectActive||!!runner.task&&["Queued","Running"].includes(runner.task.state))&&enabled)return;setPlaygroundOpen(enabled);}} onEventsChange={setSimulationEvents} onPreview={onSimulationPreview}/></div>}
     {kiosk.isOpen&&<AgentManagementModal onClose={kiosk.close} registry={registry} executionStates={executionStates} onCreate={createAgent} onReassign={reassignAgent} onRemove={(id)=>setStatus(id,"Leaving")}/>}
-    {taskAgent?.roleId==="project-manager"&&<ProjectManagerModal agents={agents} workspace={runner.workspace||"artificial-office"} connected={runner.connected} state={projectActive?"Running":runner.state} project={runner.project} events={runner.projectEvents} error={runner.error} token={runner.token} onToken={runner.setToken} onConnect={runner.connect} onDisconnect={runner.disconnect} onStart={runner.startProject} onCancel={runner.cancelProject} onResolve={runner.resolveProject} onClose={closeTask}/>}
+    {taskAgent?.roleId==="project-manager"&&<ProjectManagerChat agents={agents} models={runner.models} chat={runner.chat} connected={runner.connected} error={runner.error} onSend={(message, model) => runner.sendChat(message, model, agents)} onCancel={runner.cancelChat} onClose={closeTask}/>}
     {taskAgent&&taskAgent.roleId!=="project-manager"&&<AgentTaskModal agent={taskAgent} workspace={runner.workspace||"artificial-office"} connected={runner.connected} state={taskOwnedByAgent?runner.state:executionStates[taskAgent.id]??(runner.connected?"Idle":"Disconnected")} busy={taskBusyForOtherAgent} busyAgentName={busyAgentName} task={taskOwnedByAgent?runner.task:null} events={taskOwnedByAgent?runner.events:[]} error={taskOwnedByAgent?runner.error:""} token={runner.token} onToken={runner.setToken} onConnect={runner.connect} onDisconnect={runner.disconnect} onRun={runner.run} onCancel={runner.cancel} onClose={closeTask}/>}
   </main>;
 }

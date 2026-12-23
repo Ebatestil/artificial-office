@@ -7,6 +7,8 @@ html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 body { background: var(--background); color: var(--foreground); font-family: Arial, Helvetica, sans-serif; }
 .game-shell { position: relative; width: 100%; height: 100dvh; overflow: hidden; background: #dce8e5; }
 .game-shell canvas { display: block; touch-action: none; }
+.agent-nameplate-layer { position: absolute; inset: 0; z-index: 5; overflow: hidden; pointer-events: none; }
+.agent-nameplate { position: absolute; top: 0; left: 0; pointer-events: none; visibility: hidden; }
 .hud-header { position: absolute; top: 30px; left: 36px; display: flex; align-items: center; gap: 13px; color: #213632; pointer-events: none; }
 .brand-mark { width: 39px; height: 39px; display: grid; place-items: center; background: #24443e; color: #f4f0e7; border-radius: 12px; font-size: 12px; font-weight: 700; letter-spacing: .03em; box-shadow: 0 4px 14px #24443e24; }
 .eyebrow, .panel-label { font-size: 9px; line-height: 1.2; letter-spacing: .17em; font-weight: 700; color: #71837d; }
@@ -56,6 +58,14 @@ body { font-family: Arial, Helvetica, sans-serif; }
 .hud-header h1 { font-size: 25px; line-height: 1.2; font-weight: 700; letter-spacing: -.025em; }
 .version-pill { font-size: 13px; letter-spacing: .08em; color: #52665f; }
 .hud-panel { right: 28px; width: 320px; padding: 20px; border-color: #ffffffc7; background: #fbfaf5f2; }
+.hud-panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.hud-panel-heading .panel-label { margin-bottom: 0; }
+.hud-panel-toggle { min-height: 32px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 5px 10px; border: 1px solid #c6d5cd; border-radius: 9px; color: #38584a; background: #eef4ed; font-size: 12px; font-weight: 700; cursor: pointer; transition: background .16s, border-color .16s, box-shadow .16s; }
+.hud-panel-toggle:hover { border-color: #8eaea0; background: #fff; box-shadow: 0 3px 10px #24443e18; }
+.hud-panel-toggle:focus-visible { outline: 2px solid #267f73; outline-offset: 3px; }
+.hud-toggle-symbol { font-size: 15px; line-height: 1; }
+.hud-toggle-chevron { font-size: 17px; line-height: 1; font-weight: 400; }
+.hud-panel-heading + .control-row { margin-top: 13px; }
 .panel-label { margin-bottom: 11px; }
 .control-row { min-height: 36px; gap: 12px; color: #40564e; font-size: 14px; line-height: 1.45; }
 .key-cluster { width: 66px; }
@@ -105,3 +115,7 @@ kbd { min-width: 22px; height: 25px; font-size: 13px; }
 .speech-bubble { animation: speech-bubble-life 8.5s ease-out forwards; }
 @keyframes speech-bubble-life { 0%,78% { opacity:1; } 100% { opacity:0; visibility:hidden; } }
 @media (prefers-reduced-motion: reduce) { .speech-bubble { animation-duration: 1ms; } }
+.hud-panel.hud-panel-minimized { top: 175px; bottom: auto; width: auto; max-height: none; padding: 0; border: 0; border-radius: 12px; background: transparent; box-shadow: none; overflow: visible; transform: none; }
+.hud-panel-minimized .hud-panel-toggle { min-height: 44px; gap: 10px; padding: 0 14px; border: 1px solid #ffffffd9; border-radius: 12px; color: #26493f; background: #fbfaf5f2; box-shadow: 0 8px 28px #24443e24; font-size: 13px; }
+.hud-panel-minimized .hud-panel-toggle:hover { background: #fff; box-shadow: 0 10px 30px #24443e35; }
+@media (max-width: 700px) { .hud-panel.hud-panel-minimized { top: 90px; right: 10px; } }

@@ -1,9 +1,9 @@
 "use client";
 
-import { forwardRef, memo, useImperativeHandle, useRef } from "react";
+import { forwardRef, memo, useEffect, useImperativeHandle, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { AGENT_KIOSK, GAME_CONFIG, INITIAL_POSITION, INITIAL_YAW, OFFICE } from "@/lib/game-config";
+import { AGENT_KIOSK, EXECUTIVE_CHAIR_APPROACH, EXECUTIVE_CHAIR_SEAT, GAME_CONFIG, INITIAL_POSITION, INITIAL_YAW, OFFICE, WORKSTATION_LAYOUT, getWorkstationAnchors } from "@/lib/game-config";
 import { usePlayerControls } from "@/hooks/usePlayerControls";
 import CharacterModel from "./CharacterModel";
 import { FURNITURE_COLLIDERS } from "./Workstations";
@@ -18,7 +18,7 @@ function hitsFurniture(x: number, z: number) {
   return false;
 }
 
-const Player = memo(forwardRef<THREE.Group, { resetToken: number; onPosition: (position: [number, number, number]) => void; shadows: boolean; inputActive: React.RefObject<boolean>; suspended: React.RefObject<boolean> }>(function Player({ resetToken, onPosition, shadows, inputActive, suspended }, forwardedRef) {
+const Player = memo(forwardRef<THREE.Group, { resetToken: number; onPosition: (position: [number, number, number]) => void; shadows: boolean; seated: boolean; inputActive: React.RefObject<boolean>; suspended: React.RefObject<boolean> }>(function Player({ resetToken, onPosition, shadows, seated, inputActive, suspended }, forwardedRef) {
   const group = useRef<THREE.Group>(null);
   useImperativeHandle(forwardedRef, () => group.current as THREE.Group, []);
   const keys = usePlayerControls(inputActive);
@@ -27,6 +27,7 @@ const Player = memo(forwardRef<THREE.Group, { resetToken: number; onPosition: (p
   const desired = useRef(new THREE.Vector3());
   const lastPosition = useRef(new THREE.Vector3());
   const reportTimer = useRef(0);
+  const previousSeated = useRef(seated);
   const targetQuaternion = useRef(new THREE.Quaternion());
   const orientationForward = useRef(new THREE.Vector3());
   const facing = useRef(new THREE.Vector3());
@@ -35,6 +36,12 @@ const Player = memo(forwardRef<THREE.Group, { resetToken: number; onPosition: (p
 
   useFrame(({ camera }, delta) => {
     if (!group.current) return;
+    if (seated) {
+      group.current.position.set(...EXECUTIVE_CHAIR_SEAT);
+      group.current.rotation.set(...getWorkstationAnchors(WORKSTATION_LAYOUT[6]).seatedOrientation);
+      velocity.current.set(0, 0, 0); desired.current.set(0, 0, 0); speed.current = 0;
+      return;
+    }
     if (suspended.current) { velocity.current.set(0, 0, 0); desired.current.set(0, 0, 0); speed.current = 0; return; }
     const dt = Math.min(delta, 0.05);
     camera.getWorldDirection(cameraForward.current);
@@ -81,6 +88,15 @@ const Player = memo(forwardRef<THREE.Group, { resetToken: number; onPosition: (p
       onPosition([group.current.position.x, group.current.position.y, group.current.position.z]);
     }
   });
+
+  useEffect(() => {
+    if (!group.current || previousSeated.current === seated) return;
+    previousSeated.current = seated;
+    group.current.position.set(...(seated ? EXECUTIVE_CHAIR_SEAT : EXECUTIVE_CHAIR_APPROACH));
+    group.current.rotation.set(...getWorkstationAnchors(WORKSTATION_LAYOUT[6]).seatedOrientation);
+    onPosition([group.current.position.x, group.current.position.y, group.current.position.z]);
+    window.dispatchEvent(new Event("game-input-clear"));
+  }, [seated, onPosition]);
 
   void resetToken;
   return <group ref={group} position={INITIAL_POSITION} rotation={[0, INITIAL_YAW, 0]}><CharacterModel speed={speed} shadows={shadows} /></group>;

@@ -20,6 +20,8 @@ await send("Input.dispatchMouseEvent",{type:"mousePressed",x:box.x,y:box.y,butto
 const lock=await evaluate(`document.pointerLockElement===document.querySelector('canvas')`);
 async function key(code,key,duration){await send("Input.dispatchKeyEvent",{type:"keyDown",code,key,windowsVirtualKeyCode:key.toUpperCase().charCodeAt(0)});await wait(duration);await send("Input.dispatchKeyEvent",{type:"keyUp",code,key,windowsVirtualKeyCode:key.toUpperCase().charCodeAt(0)});await wait(150);}
 for(const [code,keyName,duration] of [["KeyW","w",3800],["KeyA","a",1250],["KeyD","d",350],["KeyW","w",650]])await key(code,keyName,duration);
+await key("KeyD","d",1600);
+await key("KeyW","w",1600);
 const approach=await evaluate(`({text:document.body.innerText.slice(-600),position:[...document.querySelectorAll('.coordinates b')].map(item=>item.textContent),prompt:[...document.querySelectorAll('body *')].find(item=>item.childElementCount===0&&item.textContent.includes('Interact with Rudeus'))?.textContent??null})`);
 if(approach.prompt)await key("KeyE","e",80);
 await wait(1200);

@@ -5,9 +5,9 @@ const base=process.env.OFFICE_CDP??"http://127.0.0.1:9223",origin=process.env.OF
 const start=Number(process.env.OFFICE_SCENARIO_START??1),end=Number(process.env.OFFICE_SCENARIO_END??14),repetition=Number(process.env.OFFICE_SCENARIO_REPETITION??1);
 await fs.mkdir(output,{recursive:true});
 const target=await fetch(`${base}/json/new?about:blank`,{method:"PUT"}).then(async response=>{if(!response.ok)throw new Error(`Chrome target failed: ${response.status}`);return response.json();});
-let id=0;const pending=new Map(),requests=[],errors=[];const ws=new WebSocket(target.webSocketDebuggerUrl);
+let id=0;const pending=new Map(),requests=[],errors=[],exceptions=[];const ws=new WebSocket(target.webSocketDebuggerUrl);
 await new Promise((resolve,reject)=>{ws.addEventListener("open",resolve,{once:true});ws.addEventListener("error",reject,{once:true});});
-ws.addEventListener("message",({data})=>{const item=JSON.parse(data);if(item.id){const slot=pending.get(item.id);if(!slot)return;pending.delete(item.id);if(item.error)slot.reject(new Error(item.error.message));else slot.resolve(item.result);return;}if(item.method==="Network.requestWillBeSent")requests.push({method:item.params.request.method,url:item.params.request.url});if(item.method==="Runtime.consoleAPICalled"&&item.params.type==="error")errors.push(item.params.args.map(arg=>arg.value??arg.description).join(" "));});
+ws.addEventListener("message",({data})=>{const item=JSON.parse(data);if(item.id){const slot=pending.get(item.id);if(!slot)return;pending.delete(item.id);if(item.error)slot.reject(new Error(item.error.message));else slot.resolve(item.result);return;}if(item.method==="Network.requestWillBeSent")requests.push({method:item.params.request.method,url:item.params.request.url});if(item.method==="Runtime.consoleAPICalled"&&item.params.type==="error")errors.push(item.params.args.map(arg=>arg.value??arg.description).join(" "));if(item.method==="Runtime.exceptionThrown")exceptions.push({message:item.params.exceptionDetails.text,stack:item.params.exceptionDetails.stackTrace?.callFrames.slice(0,6).map(frame=>`${frame.functionName}@${frame.url}:${frame.lineNumber+1}`)});});
 function send(method,params={}){const call=++id;return new Promise((resolve,reject)=>{pending.set(call,{resolve,reject});ws.send(JSON.stringify({id:call,method,params}));const timer=setTimeout(()=>{if(pending.has(call)){pending.delete(call);reject(new Error(`${method} timed out`));}},120000);if(timer.unref)timer.unref();});}
 const evaluate=async(expression)=>{const result=await send("Runtime.evaluate",{expression,returnByValue:true,awaitPromise:true});if(result.exceptionDetails)throw new Error(result.exceptionDetails.text);return result.result?.value;};
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -17,7 +17,7 @@ await send("Page.setDeviceMetricsOverride",{width:1366,height:768,deviceScaleFac
 const roster=[["project-manager","Rudeus","project-manager.glb","west-01"],["software-engineer","Tony Stark","software-engineer.glb","west-02"],["security-engineer","Jarvis","security-engineer.glb","west-03"],["ui-ux-designer","Elon Musk","ui-ux-designer.glb","east-01"],["tester","Edith","tester.glb","east-02"],["ai-engineer","Friday","ai-engineer.glb","east-03"]].map(([roleId,name,model,workstationId],index)=>({id:`animation-test-${index+1}`,roleId,name,modelPath:`/models/agents/${model}`,workstationId,createdAt:new Date(0).toISOString(),lifecycleStatus:"Available",executionStatus:"disconnected"}));
 await send("Page.addScriptToEvaluateOnNewDocument",{source:`localStorage.setItem('artificial-office-agents:v1',${JSON.stringify(JSON.stringify({version:1,agents:roster}))})`});
 await send("Page.navigate",{url:origin});await wait(12000);
-await evaluate(`document.querySelector('button[title="Open animation playground"], .playground-dock button')?.click()`);
+await evaluate(`([...document.querySelectorAll('button')].find(button=>button.textContent.includes('Open animation playground')))?.click()`);
 await wait(1000);
 const scenarioLabels=await evaluate(`[...document.querySelector('.playground-panel > label select').options].map(option=>({label:option.textContent,value:option.value}))`);
 await screenshot("animation-playground.png");
@@ -50,9 +50,9 @@ for(let index=start-1;index<Math.min(end,scenarioLabels.length);index++){
  console.log(JSON.stringify(scenarios.at(-1)));
  if(result.timeout)throw new Error(`Scenario did not finish: ${scenarioLabels[index].label}`);
 }
-const isolated={scenarioCount:scenarioLabels.length,repetition,range:[start,end],controls,scenarios,forbiddenRunnerPosts:requests.filter(request=>request.method!=="GET"&&/\/api\/(projects|tasks)/.test(new URL(request.url).pathname)),requests:requests.filter(request=>/\/api\/(projects|tasks|runner)/.test(new URL(request.url).pathname)),errors};
+const isolated={scenarioCount:scenarioLabels.length,repetition,range:[start,end],controls,scenarios,forbiddenRunnerPosts:requests.filter(request=>request.method!=="GET"&&/\/api\/(projects|tasks)/.test(new URL(request.url).pathname)),requests:requests.filter(request=>/\/api\/(projects|tasks|runner)/.test(new URL(request.url).pathname)),errors,exceptions};
 const artifact=`animation-acceptance-${repetition}-${start}-${end}.json`;
 await fs.writeFile(path.join(output,artifact),JSON.stringify(isolated,null,2));
 await evaluate(`document.querySelector('.playground-actions button:nth-child(5)')?.click()`);
 ws.close();await fetch(`${base}/json/close/${target.id}`).catch(()=>{});
-console.log(JSON.stringify({artifact:path.join(output,artifact),scenarioCount:scenarioLabels.length,repetition,range:[start,end],failures:scenarios.filter(item=>item.timeout),forbiddenRunnerPosts:isolated.forbiddenRunnerPosts,errors},null,2));
+console.log(JSON.stringify({artifact:path.join(output,artifact),scenarioCount:scenarioLabels.length,repetition,range:[start,end],failures:scenarios.filter(item=>item.timeout),forbiddenRunnerPosts:isolated.forbiddenRunnerPosts,errors,exceptions},null,2));

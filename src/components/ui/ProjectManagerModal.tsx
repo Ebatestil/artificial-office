@@ -1,6 +1,6 @@
 ﻿"use client";
 
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { AGENT_ROLE_IDS, AGENT_ROLE_REGISTRY } from "@/lib/agent-roles";
 import type { AgentRoleId } from "@/lib/agent-roles";
 import type { AgentRecord } from "@/lib/agents/agent-registry";
@@ -8,13 +8,14 @@ import type { ExecutionEvent, ExecutionState, ProjectRecord } from "@/lib/agents
 import { renderMarkdown } from "./AgentTaskModal";
 
 type Props = {
-  agents: readonly AgentRecord[]; workspace: string; connected: boolean; state: ExecutionState;
+  agents: readonly AgentRecord[]; workspace: string; connected: boolean; state: ExecutionState; models: readonly {id:string;name:string}[];
   project: ProjectRecord | null; events: ExecutionEvent[]; error: string; token: string;
   onToken: (value: string) => void; onConnect: () => void; onDisconnect: () => void;
-  onStart: (objective: string, team: readonly AgentRecord[]) => Promise<boolean>; onCancel: () => void; onResolve: (action: "retry" | "clarify", instructions: string, confirmed: boolean) => Promise<boolean>; onClose: () => void;
+  onStart: (objective: string, team: readonly AgentRecord[], model: string) => Promise<boolean>; onCancel: () => void; onResolve: (action: "retry" | "clarify", instructions: string, confirmed: boolean) => Promise<boolean>; onClose: () => void;
 };
 
 type DisplayMode = "expanded" | "compact" | "minimized";
+type SpeechRecognitionLike = { lang: string; interimResults: boolean; onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null; onerror: (() => void) | null; onend: (() => void) | null; start: () => void; stop: () => void };
 const ACTIVE_STATES = new Set(["Queued", "Planning", "Running", "Handoff", "Paused", "ReportingIncident", "AwaitingOwnerDecision", "Resuming", "Blocked"]);
 const ROLE_NAMES: Record<string, string> = { "project-manager-plan": "Planning", "project-manager-direct-task": "Direct task", "project-manager-report": "Owner report", "ui-ux-designer": "UI/UX Designer", "software-engineer": "Software Engineer", "security-engineer": "Security Engineer", tester: "Tester", "ai-engineer": "AI Engineer" };
 const humanStatus: Record<string, string> = { Queued: "Waiting", Planning: "Planning the work", Running: "In progress", Handoff: "Team handoff", Paused: "Paused", ReportingIncident: "Reviewing a blocker", AwaitingOwnerDecision: "Waiting for your decision", Resuming: "Resuming work", Completed: "Complete", Failed: "Task failed", Blocked: "Blocked", Cancelled: "Cancelled" };
@@ -22,12 +23,43 @@ const stageName = (stage: string, roleId: string) => ROLE_NAMES[stage] ?? ROLE_N
 const timeLabel = (value?: string) => value ? new Date(value).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
 const iconButton = "grid h-9 w-9 place-items-center rounded-lg border border-white/10 text-[15px] text-slate-300 transition hover:border-cyan-200/40 hover:bg-white/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300";
 
-export default function ProjectManagerModal({ agents, workspace, connected, state, project, events, error, token, onToken, onConnect, onDisconnect, onStart, onCancel, onResolve, onClose }: Props) {
+export default function ProjectManagerModal({ agents, workspace, connected, state, models, project, events, error, token, onToken, onConnect, onDisconnect, onStart, onCancel, onResolve, onClose }: Props) {
   const [display, setDisplay] = useState<DisplayMode>("expanded");
+  const [section, setSection] = useState<"conversation" | "workflow">("conversation");
   const [objective, setObjective] = useState("");
   const [ownerInstruction, setOwnerInstruction] = useState("");
   const [confirmedResolved, setConfirmedResolved] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [model, setModel] = useState("");
+  const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [voiceError, setVoiceError] = useState("");
+  const recognition = useRef<{ start: () => void; stop: () => void } | null>(null);
+  const lastSpoken = useRef("");
+  const startDictation = () => {
+    const browser = window as Window & { SpeechRecognition?: new () => SpeechRecognitionLike; webkitSpeechRecognition?: new () => SpeechRecognitionLike };
+    const Constructor = browser.SpeechRecognition ?? browser.webkitSpeechRecognition;
+    if (!Constructor) { setVoiceError("Microphone dictation is unavailable in this browser."); return; }
+    if (listening) { recognition.current?.stop(); return; }
+    const instance = new Constructor();
+    instance.lang = navigator.language || "en-US";
+    instance.interimResults = false;
+    instance.onresult = (event) => { const words = event.results[0]?.[0]?.transcript?.trim(); if (words) setObjective((current) => [current.trim(), words].filter(Boolean).join(" ")); };
+    instance.onerror = () => { setVoiceError("Microphone input stopped. Check browser permission and try again."); setListening(false); };
+    instance.onend = () => setListening(false);
+    recognition.current = instance;
+    setVoiceError("");
+    try { instance.start(); setListening(true); } catch { setVoiceError("Could not start microphone input."); }
+  };
+  useEffect(() => () => { recognition.current?.stop(); window.speechSynthesis?.cancel(); }, []);
+  useEffect(() => {
+    if (!voiceEnabled || !window.speechSynthesis) return;
+    const message = project?.finalReport || project?.plan?.summary || "";
+    if (!message || lastSpoken.current === message) return;
+    lastSpoken.current = message;
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(new SpeechSynthesisUtterance(message.slice(0, 1800)));
+  }, [voiceEnabled, project?.finalReport, project?.plan?.summary]);
   const byRole = useMemo(() => new Map(agents.map((agent) => [agent.roleId, agent])), [agents]);
   const teamReady = agents.length === 6 && AGENT_ROLE_IDS.every((role) => byRole.has(role));
   const running = ACTIVE_STATES.has(project?.state ?? "");
@@ -42,7 +74,7 @@ export default function ProjectManagerModal({ agents, workspace, connected, stat
     event.preventDefault();
     if (!teamReady || running || !objective.trim()) return;
     setSubmitting(true);
-    try { if (await onStart(objective.trim(), agents)) setObjective(""); } finally { setSubmitting(false); }
+    try { if (await onStart(objective.trim(), agents, model.trim())) setObjective(""); } finally { setSubmitting(false); }
   };
   const terminal = <section role="dialog" aria-modal={display === "expanded"} aria-labelledby="project-manager-title" className={`flex min-h-0 flex-col overflow-hidden border border-cyan-200/20 bg-[#081321] text-slate-100 shadow-[0_24px_80px_#000a] ${display === "expanded" ? "max-h-[94dvh] w-full max-w-[1200px] rounded-2xl" : "h-full w-full rounded-2xl"}`}>
     <header className="flex shrink-0 items-center justify-between gap-4 border-b border-white/10 px-5 py-4 sm:px-7">
@@ -57,8 +89,10 @@ export default function ProjectManagerModal({ agents, workspace, connected, stat
       </div>
     </header>
 
-    <div className={`grid min-h-0 flex-1 ${display === "compact" ? "grid-cols-1" : "lg:grid-cols-[minmax(0,1.55fr)_minmax(310px,.85fr)]"}`}>
-      <main className="flex min-h-0 flex-col border-b border-white/10 lg:border-b-0 lg:border-r">
+    <div className={`shrink-0 gap-2 border-b border-white/10 px-5 py-2 ${display==="compact"?"flex":"flex lg:hidden"}`} role="tablist" aria-label="Project Manager sections"><button type="button" role="tab" aria-selected={section==="conversation"} onClick={()=>setSection("conversation")} className={`rounded-lg px-4 py-2 text-sm ${section==="conversation"?"bg-cyan-200/10 text-cyan-100":"text-slate-400"}`}>Conversation</button><button type="button" role="tab" aria-selected={section==="workflow"} onClick={()=>setSection("workflow")} className={`rounded-lg px-4 py-2 text-sm ${section==="workflow"?"bg-cyan-200/10 text-cyan-100":"text-slate-400"}`}>Workflow & team</button></div>
+    <div className={`grid min-h-0 flex-1 grid-cols-1 ${display==="compact"?"":"lg:grid-cols-[minmax(0,1.55fr)_minmax(310px,.85fr)]"}`}>
+      <main className={`${section==="conversation"?"flex":"hidden"} min-h-0 flex-col border-b border-white/10 ${display==="compact"?"":"lg:flex lg:border-b-0 lg:border-r"}`}>
+        <div className="flex flex-wrap items-end gap-3 border-b border-white/10 px-5 py-3 text-sm sm:px-7"><label htmlFor="codex-model" className="flex min-w-[180px] flex-1 flex-col gap-1 text-xs text-slate-400"><span>Codex model</span><select id="codex-model" value={model} onChange={(event)=>setModel(event.target.value)} disabled={running} className="h-9 w-full rounded-lg border border-white/15 bg-[#050d17] px-2 text-sm text-slate-100 disabled:opacity-50"><option value="">Default model</option>{models.map((item)=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label><div className="flex items-center gap-2"><button type="button" onClick={startDictation} disabled={running} aria-pressed={listening} className="h-9 rounded-lg border border-cyan-200/25 bg-cyan-200/10 px-3 text-cyan-100 disabled:opacity-40">{listening?"Stop microphone":"🎙 Dictate"}</button><button type="button" onClick={()=>{setVoiceEnabled((current)=>!current);window.speechSynthesis?.cancel();}} aria-pressed={voiceEnabled} className="h-9 rounded-lg border border-white/15 px-3 text-cyan-100">{voiceEnabled?"🔊 On":"🔇 Off"}</button></div>{voiceError&&<p role="alert" className="w-full text-rose-200">{voiceError}</p>}</div>
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[.07] px-5 py-3 sm:px-7"><div><h3 className="text-base font-semibold">Conversation</h3><p className="text-sm text-slate-400">Talk with Rudeus about the work you need.</p></div>{project && <span className={`rounded-full border px-2.5 py-1 text-[13px] ${project.state === "Completed" ? "border-emerald-200/20 text-emerald-200" : awaitingOwner ? "border-amber-200/25 text-amber-100" : running ? "border-cyan-200/25 text-cyan-100" : "border-white/10 text-slate-300"}`}>{humanStatus[project.state] ?? project.state}</span>}</div>
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-5 sm:px-7" aria-live="polite">
           {project ? <>
@@ -72,7 +106,7 @@ export default function ProjectManagerModal({ agents, workspace, connected, stat
         {awaitingOwner ? <section className="shrink-0 border-t border-amber-200/15 bg-amber-200/[.035] px-5 py-4 sm:px-7"><div className="mb-3"><h4 className="text-base font-semibold text-amber-100">Rudeus needs your input</h4><p className="mt-1 text-sm text-slate-300">The team is paused. Review the evidence and give a permitted next step.</p></div><label htmlFor="owner-incident-instructions" className="mb-1.5 block text-sm font-medium text-slate-200">Your instruction</label><textarea id="owner-incident-instructions" maxLength={1200} rows={3} value={ownerInstruction} onChange={(event) => setOwnerInstruction(event.target.value)} placeholder="Clarify the request or describe a safe resolution to recheck." className="w-full resize-y rounded-xl border border-white/15 bg-[#050d17] px-3.5 py-3 text-[15px] leading-6 text-slate-100 outline-none placeholder:text-slate-400 focus:border-cyan-200/50 focus:ring-2 focus:ring-cyan-200/15" />{confirmRequired && <label className="mt-3 flex items-start gap-2.5 text-sm leading-5 text-amber-100"><input className="mt-1 h-4 w-4 accent-cyan-300" type="checkbox" checked={confirmedResolved} onChange={(event) => setConfirmedResolved(event.target.checked)} /><span>I resolved the local sign-in or usage limit. This does not change runner permissions.</span></label>}<details className="mt-3 text-sm text-slate-300"><summary className="cursor-pointer">Why work paused</summary><p className="mt-2 leading-5">{incident.explanation} {incident.recommendedAction}</p><pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-black/30 p-3 font-mono text-[13px] leading-5 text-rose-100">{incident.evidence}</pre></details><div className="mt-3 flex flex-wrap justify-end gap-2"><button type="button" onClick={onCancel} className="rounded-lg border border-rose-200/25 px-3.5 py-2.5 text-sm font-medium text-rose-100 hover:bg-rose-200/10">Cancel project</button><button type="button" disabled={!connected || !ownerInstruction.trim() || (confirmRequired && !confirmedResolved) || submitting} onClick={async () => { setSubmitting(true); try { await onResolve("clarify", ownerInstruction, confirmedResolved); } finally { setSubmitting(false); } }} className="rounded-lg border border-white/15 px-3.5 py-2.5 text-sm font-medium text-slate-100 disabled:opacity-40">Send clarification</button><button type="button" disabled={!connected || !ownerInstruction.trim() || (confirmRequired && !confirmedResolved) || submitting || (affectedTask?.ownerRetryCount ?? 0) >= 1} onClick={async () => { setSubmitting(true); try { await onResolve("retry", ownerInstruction, confirmedResolved); } finally { setSubmitting(false); } }} className="rounded-lg border border-cyan-200/30 bg-cyan-200/10 px-3.5 py-2.5 text-sm font-semibold text-cyan-50 hover:bg-cyan-200/15 disabled:opacity-40">Authorize one retry</button></div></section> : <form onSubmit={submit} className="shrink-0 border-t border-white/10 px-5 py-4 sm:px-7"><label htmlFor="project-objective" className="sr-only">Message Rudeus</label><div className="flex items-end gap-2 rounded-2xl border border-white/15 bg-[#050d17] p-2 focus-within:border-cyan-200/40"><textarea id="project-objective" maxLength={4000} rows={2} value={objective} onChange={(event) => setObjective(event.target.value)} disabled={running || !connected || !teamReady} placeholder={running ? "Rudeus is focused on the active task." : "Describe what you want Rudeus to do…"} className="max-h-40 min-h-14 flex-1 resize-y bg-transparent px-2 py-2 text-[15px] leading-6 text-slate-100 outline-none placeholder:text-slate-400 disabled:cursor-not-allowed disabled:opacity-70" /><button disabled={!connected || !teamReady || running || !objective.trim() || submitting} className="rounded-xl border border-cyan-200/30 bg-cyan-200/10 px-4 py-3 text-sm font-semibold text-cyan-50 transition hover:bg-cyan-200/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-200 disabled:cursor-not-allowed disabled:opacity-40">{submitting ? "Sending…" : "Send"}</button></div><div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[13px] text-slate-400"><span>{!teamReady ? "Register all six agent roles before starting a project." : !connected ? "Connect to the local runner to send a request." : running ? "Your project continues if you minimize or close this terminal." : "Local read-only analysis · up to 4,000 characters"}</span>{running && <button type="button" onClick={onCancel} className="text-rose-200 underline decoration-rose-200/40 underline-offset-2 hover:text-rose-100">Cancel active project</button>}</div></form>}
       </main>
 
-      <aside className={`min-h-0 overflow-y-auto px-5 py-5 sm:px-6 ${display === "compact" ? "max-h-[38dvh] border-t border-white/10" : ""}`}>
+      <aside className={`${section==="workflow"?"block":"hidden"} min-h-0 overflow-y-auto px-5 py-5 sm:px-6 ${display==="compact"?"":"lg:block"}`}>
         <section><div className="flex items-center justify-between gap-2"><div><h3 className="text-base font-semibold">Active workflow</h3><p className="mt-0.5 text-sm text-slate-400">{project ? humanStatus[project.state] ?? project.state : "No active project"}</p></div>{project && running && <span className="flex items-center gap-2 text-[13px] text-cyan-100"><i className="h-2 w-2 animate-pulse rounded-full bg-cyan-300" />Live</span>}</div>
           {project ? <><div className="mt-4 rounded-xl border border-white/10 bg-white/[.025] p-3.5"><div className="flex items-start justify-between gap-3"><div><p className="text-sm font-medium text-slate-100">{activeTask ? stageName(activeTask.stage, activeTask.roleId) : project.plan?.mode === "direct" ? "Rudeus is handling this directly" : project.state === "Completed" ? "The owner report is ready" : "Preparing the workflow"}</p>{activeTask && <p className="mt-1 text-sm text-slate-300">{byRole.get(activeTask.roleId as AgentRoleId)?.name ?? ROLE_NAMES[activeTask.roleId] ?? "Agent"}</p>}</div><span className="rounded-full bg-white/[.06] px-2 py-1 text-[13px] text-slate-200">{project.plan?.mode === "direct" ? "Direct" : project.plan?.mode === "specialist" ? "1 specialist" : project.plan?.mode === "multi-agent" ? `${selected.length} specialists` : "Planning"}</span></div>{activeTask?.reason && <p className="mt-2 text-sm leading-5 text-slate-300">{activeTask.reason}</p>}<div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10"><div className={`h-full rounded-full transition-all ${project.state === "Completed" ? "w-full bg-emerald-300" : project.state === "AwaitingOwnerDecision" ? "w-1/2 bg-amber-300" : "w-1/3 animate-pulse bg-cyan-300"}`} /></div><p className="mt-2 text-[13px] text-slate-400">{project.tasks.filter((task) => task.state === "Completed" && task.stage !== "project-manager-plan" && task.stage !== "project-manager-report").length} of {project.tasks.filter((task) => task.stage !== "project-manager-plan" && task.stage !== "project-manager-report").length} work steps complete</p></div>
           <ol className="mt-3 space-y-2">{project.tasks.filter((task) => task.stage !== "project-manager-plan" && task.stage !== "project-manager-report").map((task) => <li key={task.id} className={`rounded-xl border px-3.5 py-3 ${task.state === "Running" ? "border-cyan-200/30 bg-cyan-200/[.05]" : task.state === "Completed" ? "border-emerald-200/15 bg-emerald-200/[.025]" : "border-white/[.08] bg-white/[.015]"}`}><div className="flex items-center justify-between gap-3"><div className="min-w-0"><p className="truncate text-sm font-medium" style={{ color: AGENT_ROLE_REGISTRY[task.roleId as keyof typeof AGENT_ROLE_REGISTRY]?.signatureColor }}>{stageName(task.stage, task.roleId)}</p><p className="mt-0.5 truncate text-sm text-slate-300">{byRole.get(task.roleId as AgentRoleId)?.name ?? "Agent"}</p></div><span className="shrink-0 text-[13px] text-slate-300">{humanStatus[task.state] ?? task.state}</span></div>{task.dependencies.length > 0 && <p className="mt-1.5 text-[13px] text-slate-400">{task.state === "Queued" ? "Waiting for previous work" : `${task.dependencies.length} prerequisite${task.dependencies.length === 1 ? "" : "s"}`}</p>}{task.deliverable && <details className="mt-2"><summary className="cursor-pointer text-sm text-cyan-100">Read findings</summary><div className="mt-2 max-h-48 overflow-y-auto break-words text-sm leading-6 text-slate-200">{renderMarkdown(task.deliverable)}</div></details>}{task.error && <details className="mt-2"><summary className="cursor-pointer text-sm text-rose-200">Technical details</summary><p className="mt-1 whitespace-pre-wrap break-words text-[13px] leading-5 text-rose-100">{task.error}</p></details>}</li>)}</ol>
