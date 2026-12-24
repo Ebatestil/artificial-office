@@ -12,6 +12,28 @@ Make your coding assistant visible while working on real projects. Keep one offi
 
 The characters represent real local Codex executions. The project manager delegates tasks and receives actual reports. Animations illustrate their activity. The game starts its own Codex conversation. It does not embed an existing Codex desktop chat.
 
+## Screenshots
+
+Captured from the running app using demo projects. The worker activity shown comes from real local Codex executions. Tasks run sequentially.
+
+### Your project office
+
+Sit at your desk and use the angled overview to watch the office and conference area.
+
+![Seated overview of the Website Studio demo office](docs/screenshots/office.jpg)
+
+### Agents working
+
+The Team activity panel shows the assigned task and current execution status.
+
+![Friday working on a delegated landing-page task in the demo office](docs/screenshots/agents-working.jpg)
+
+### Conference discussions
+
+Rudeus can bring relevant workers together at the conference table during delegation.
+
+![Rudeus, Friday, and Jarvis gathered at the conference table](docs/screenshots/conference.jpg)
+
 ## Features
 
 - Outdoor project warp with existing-folder and new-project options.
