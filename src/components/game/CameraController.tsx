@@ -3,12 +3,12 @@
 import { memo, useEffect, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import { EXECUTIVE_CHAIR_SEAT, GAME_CONFIG } from "@/lib/game-config";
+import { GAME_CONFIG } from "@/lib/game-config";
 
 type Props = { target: React.RefObject<THREE.Group | null>; inputActive: React.RefObject<boolean>; suspended: React.RefObject<boolean>; seated: boolean; sensitivity: number };
 
 export default memo(function CameraController({ target, inputActive, suspended, seated, sensitivity }: Props) {
-  const { camera, gl } = useThree();
+  const { camera, gl, size } = useThree();
   const spherical = useRef(new THREE.Spherical(GAME_CONFIG.cameraDistance, 1.3, Math.PI * 0.12));
   const goal = useRef(new THREE.Vector3());
   const look = useRef(new THREE.Vector3());
@@ -111,10 +111,10 @@ export default memo(function CameraController({ target, inputActive, suspended, 
     if (!target.current || suspended.current) return;
     const dt = Math.min(delta, 0.05);
     const focus = target.current.position;
-    if (seated) goal.current.set(EXECUTIVE_CHAIR_SEAT[0] + 2.5, 3.5, EXECUTIVE_CHAIR_SEAT[2] - 1.1);
+    if (seated) goal.current.set(0, Math.max(18, 15 / Math.max(size.width / size.height, 0.5)), 8);
     else goal.current.setFromSpherical(spherical.current).add(focus).add(cameraOffset.current);
     camera.position.lerp(goal.current, 1 - Math.exp(-5 * dt));
-    look.current.lerp(seated ? lookOffset.current.set(0, 1.6, -17) : lookOffset.current.copy(focus).add(lookHeight.current), 1 - Math.exp(-8 * dt));
+    look.current.lerp(seated ? lookOffset.current.set(0, 1, -16) : lookOffset.current.copy(focus).add(lookHeight.current), 1 - Math.exp(-8 * dt));
     camera.lookAt(look.current);
   });
   return null;

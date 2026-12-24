@@ -3,6 +3,7 @@ import { AGENT_KIOSK, AGENT_WORKSTATIONS, OFFICE, type WorkstationId } from "@/l
 export type Point2={x:number;z:number};
 const STEP=0.75,RADIUS=0.55;
 const obstacles=[
+ {id:"conference-table",minX:-2.75-RADIUS,maxX:2.75+RADIUS,minZ:-11.25-RADIUS,maxZ:-4.75+RADIUS},
  ...AGENT_WORKSTATIONS.map((station)=>({id:station.id,minX:station.x-3.55-RADIUS,maxX:station.x+3.55+RADIUS,minZ:station.z-1.85-RADIUS,maxZ:station.z+3.65+RADIUS})),
  ...[-10,0,10].map((x)=>({id:"column",minX:x-.36-RADIUS,maxX:x+.36+RADIUS,minZ:-15-.36-RADIUS,maxZ:-15+.36+RADIUS})),
  {id:"kiosk",minX:AGENT_KIOSK.collision.minX-RADIUS,maxX:AGENT_KIOSK.collision.maxX+RADIUS,minZ:AGENT_KIOSK.collision.minZ-RADIUS,maxZ:AGENT_KIOSK.collision.maxZ+RADIUS},

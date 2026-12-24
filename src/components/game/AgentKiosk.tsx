@@ -38,7 +38,7 @@ function createTexture(label: boolean) {
     context.fillText("</>", 28, 78);
     context.fillStyle = "#8CEEFF";
     context.font = "bold 22px monospace";
-    context.fillText("FRIES'S OFFICE / TERMINAL", 28, 123);
+    context.fillText("ADMIN OFFICE / TERMINAL", 28, 123);
     context.fillStyle = "#F5FBFF";
     context.font = "600 34px Arial, sans-serif";
     context.fillText("Create & Manage", 28, 190);

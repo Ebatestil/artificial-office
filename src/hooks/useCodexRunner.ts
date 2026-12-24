@@ -6,7 +6,7 @@ import type { ExecutionEvent, ExecutionState, ProjectRecord, RunnerTask } from "
 
 const RUNNER = "http://127.0.0.1:4179";
 const ACTIVE_PROJECT_STATES = ["Queued", "Planning", "Running", "Handoff", "Paused", "ReportingIncident", "AwaitingOwnerDecision", "Resuming", "Blocked"];
-export type OfficeChat = { state: "Idle" | "Running" | "Failed" | "Cancelled"; messages: { role: "user" | "assistant"; text: string; at: string }[]; error: string; model: string; workerEvents?: ExecutionEvent[]; workers?: Record<string, ExecutionState> };
+export type OfficeChat = { state: "Idle" | "Running" | "Failed" | "Cancelled"; messages: { role: "user" | "assistant"; text: string; at: string }[]; error: string; model: string; workerEvents?: ExecutionEvent[]; workers?: Record<string, ExecutionState>; workerDetails?: Record<string, {task: string; startedAt: string; finishedAt: string | null}> };
 async function jsonRequest(path: string, token: string, init: RequestInit = {}) {
   const response = await fetch(token ? `${RUNNER}${path}` : `/api/local-runner${path}`, { ...init, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...init.headers } });
   const body = await response.json().catch(() => ({ error: "Runner returned invalid data." }));

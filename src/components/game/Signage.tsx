@@ -28,7 +28,7 @@ function Signage() {
     context.fillStyle = "#FFFFFF";
     context.font = "600 104px Arial, sans-serif";
     context.textAlign = "left";
-    context.fillText("Fries's Office", 300, 112);
+    context.fillText("Admin Office", 300, 112);
     const map = new THREE.CanvasTexture(canvas);
     map.colorSpace = THREE.SRGBColorSpace;
     map.anisotropy = 2;

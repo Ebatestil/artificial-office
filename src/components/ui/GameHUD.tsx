@@ -38,11 +38,6 @@ type GameHUDProps = {
 export default function GameHUD({ position, quality, onQualityChange, fpsLimit, onFpsLimitChange, postProcessing, onPostProcessingChange, sensitivity, onSensitivityChange, development, agentPreview, onAgentPreviewChange, previewRole, onPreviewRoleChange, previewAnimation, onPreviewAnimationChange, previewAll, onPreviewAllChange, showPerformance, onTogglePerformance, stats, onReset, kioskNearby, chairPrompt, onChairTalk, workstationPrompt, reportFallback, onReportFallback }: GameHUDProps) {
   const [controlsMinimized, setControlsMinimized] = useState(false);
   return <>
-    <header className="hud-header">
-      <div className="brand-mark">AO</div>
-      <div><div className="eyebrow">ARTIFICIAL OFFICE / CAMPUS</div><h1>Fries&apos;s Office</h1></div>
-      <span className="version-pill">PROTOTYPE 01</span>
-    </header>
     <aside className={`hud-panel${controlsMinimized ? " hud-panel-minimized" : ""}`} aria-label="Game controls">
       <div className="hud-panel-heading">{!controlsMinimized && <div className="panel-label">CONTROLS</div>}<button type="button" className="hud-panel-toggle" onClick={() => setControlsMinimized((current) => !current)} aria-expanded={!controlsMinimized} aria-label={controlsMinimized ? "Expand controls" : "Minimize controls"}>{controlsMinimized ? <><span className="hud-toggle-symbol" aria-hidden="true">☰</span><span>Controls</span><span className="hud-toggle-chevron" aria-hidden="true">⌄</span></> : <><span>Hide</span><span className="hud-toggle-chevron" aria-hidden="true">⌃</span></>}</button></div>
       {!controlsMinimized && <>
@@ -69,7 +64,7 @@ export default function GameHUD({ position, quality, onQualityChange, fpsLimit, 
       <button className="reset-button" onClick={onReset}><span>↺</span> Reset position</button>
       </>}
     </aside>
-    <div className="hud-footer"><span><i className="status-dot" /> SANDBOX ACTIVE</span><span>WALK A LITTLE</span></div>
+
     {kioskNearby&&<div className="pointer-events-none absolute bottom-16 left-1/2 z-20 -translate-x-1/2 rounded-xl border border-cyan-300/35 bg-[#071522]/90 px-5 py-3 text-sm font-semibold text-cyan-100 shadow-lg"><kbd className="mr-2 border-cyan-300/40 bg-cyan-300/10 text-cyan-100">E</kbd>Interact with Agent Kiosk</div>}
     {!kioskNearby&&(chairPrompt||workstationPrompt)&&<div className="pointer-events-none absolute bottom-16 left-1/2 z-20 -translate-x-1/2 rounded-xl border border-cyan-300/35 bg-[#071522]/90 px-5 py-3 text-sm font-semibold text-cyan-100 shadow-lg">{[chairPrompt,workstationPrompt].filter(Boolean).join(" · ")}</div>}
     {onChairTalk&&<button type="button" onClick={onChairTalk} className="absolute bottom-28 left-1/2 z-30 -translate-x-1/2 rounded-xl border border-cyan-300/35 bg-[#071522]/95 px-5 py-3 text-sm font-semibold text-cyan-100 shadow-lg">Talk to Project Manager</button>}

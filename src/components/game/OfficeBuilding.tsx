@@ -39,15 +39,15 @@ const tiles: readonly BoxTransform[] = Array.from({length:70},(_,i)=>{
 });
 const entryZone: readonly BoxTransform[] = [[0,0.018,-2.5,8,0.025,5]];
 
-function OfficeBuilding({ shadows }: { shadows:boolean }) {
+function OfficeBuilding({ shadows, overview = false }: { shadows:boolean; overview?:boolean }) {
  return <group>
   <mesh geometry={floor} material={tileA} position={[0,-0.1,-15]} receiveShadow={shadows}/>
   <InstancedBoxes boxes={tiles} material={tileB}/>
   <InstancedBoxes boxes={entryZone} material={entryTile}/>
-  <InstancedBoxes boxes={frame} material={steel} shadows={shadows}/>
+  <InstancedBoxes boxes={overview ? frame.filter(([,y]) => y < 9) : frame} material={steel} shadows={shadows}/>
   <InstancedBoxes boxes={accents} material={cyan}/>
-  <InstancedBoxes boxes={slatBoxes} material={wood}/>
-  <InstancedBoxes boxes={lights} material={warm}/>
+  {!overview && <InstancedBoxes boxes={slatBoxes} material={wood}/>}
+  {!overview && <InstancedBoxes boxes={lights} material={warm}/>}
   <InstancedBoxes boxes={[...sideGlass,...frontGlass,...backGlass]} material={glass}/>
   <Signage />
   <Workstations />

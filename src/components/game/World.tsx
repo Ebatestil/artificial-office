@@ -5,9 +5,10 @@ import { Grid } from "@react-three/drei";
 import { GRAPHICS_SETTINGS, type GraphicsQuality } from "@/lib/game-config";
 import OfficeBuilding from "./OfficeBuilding";
 import Exterior from "./Exterior";
+import ConferenceRoom from "./ConferenceRoom";
 import AgentKiosk from "./AgentKiosk";
 
-function World({ quality }: { quality: GraphicsQuality }) {
+function World({ quality, overview = false }: { quality: GraphicsQuality; overview?: boolean }) {
   const shadows = GRAPHICS_SETTINGS[quality].shadows;
   const shadowMapSize = GRAPHICS_SETTINGS[quality].shadowMapSize;
   return <>
@@ -17,8 +18,9 @@ function World({ quality }: { quality: GraphicsQuality }) {
     <directionalLight castShadow={shadows} position={[7, 18, 5]} intensity={1.9} shadow-mapSize={[shadowMapSize, shadowMapSize]} shadow-camera-left={-28} shadow-camera-right={28} shadow-camera-top={28} shadow-camera-bottom={-28} shadow-bias={-0.00025} />
     <Grid position={[0, -0.012, 0]} args={[150, 150]} cellSize={10} cellThickness={0.25} cellColor="#9aaea5" sectionSize={50} sectionThickness={0.45} sectionColor="#71877f" fadeDistance={72} fadeStrength={1} />
     <Exterior />
-    <OfficeBuilding shadows={shadows} />
+    <OfficeBuilding shadows={shadows} overview={overview} />
     <AgentKiosk />
+    <ConferenceRoom />
   </>;
 }
 

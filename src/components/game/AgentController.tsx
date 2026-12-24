@@ -60,6 +60,12 @@ function AgentController({agent,index,spawned,executionState,project,workflowEve
      if(typeof event.id!=="string"||seenEvents.current.has(event.id))continue;
      seenEvents.current.add(event.id);
      const self=agent.id;
+     if(event.type==="MeetingStarted"&&event.agentId===self){
+       const index=Number(event.seatIndex??0), x=index<3?-3.8:3.8,z=-6-(index%3)*2;
+       if(routeWorkflow(event.id,"conference",[x,0,z],[0,0,z]))setLifecycle("Navigating");continue;
+     }
+     if(event.type==="MeetingEnded"&&event.agentId===self){routeWorkflow(event.id,"return",anchors.seatPosition);setLifecycle("Navigating");continue;}
+     if(workflow.current.kind==="conference"&&["TaskStarted","TaskCompleted","TaskFailed"].includes(event.type))continue;
      if(event.type==="ProjectObjectiveReceived"&&event.agentId===self){routeWorkflow(event.id,"planning-return",anchors.seatPosition);continue;}
      if((event.type==="HandoffStarted"||event.type==="IncidentHandoffStarted")&&(event.fromAgentId===self||event.toAgentId===self)){
        const from=team.find((item)=>item.id===event.fromAgentId),to=team.find((item)=>item.id===event.toAgentId);
@@ -161,6 +167,7 @@ function AgentController({agent,index,spawned,executionState,project,workflowEve
      if(cursor.current<points.length){const target=points[cursor.current],dx=target.x-position.x,dz=target.z-position.z,distance=Math.hypot(dx,dz);if(distance<.16){cursor.current++;}else{const desired=Math.min(SPEED,Math.max(.3,distance*2.2));velocity.current+=(desired-velocity.current)*(1-Math.exp(-5*dt));const step=Math.min(distance,velocity.current*dt*speedMultiplier),dirX=dx/distance,dirZ=dz/distance;position.x+=dirX*step;position.z+=dirZ*step;forward.current.set(dirX,0,dirZ);rotation.current.setFromUnitVectors(modelForward.current,forward.current);object.quaternion.slerp(rotation.current,1-Math.exp(-8*dt));}return;}
      if(motion.phase==="returning"){position.lerp(seatRef.current,1-Math.exp(-8*dt));object.quaternion.slerp(seatedRotation,1-Math.exp(-8*dt));if(position.distanceToSquared(seatRef.current)>.0064)return;position.copy(seatRef.current);object.quaternion.copy(seatedRotation);if(project&&!simulation&&!motion.eventId.startsWith("sim-"))onHandoffAck(project.id,motion.eventId,agent.id,"arrived");motion.phase="waiting";setLifecycle(motion.kind.startsWith("incident-")?"Blocked":"Available");setWorkflowAnimation(motion.kind.startsWith("incident-")?"Idle":null);setWorkflowGesture(null);return;}
      if(motion.kind.endsWith("-talk")||motion.kind.endsWith("-listen")){if(motion.partner){forward.current.set(motion.partner[0]-position.x,0,motion.partner[2]-position.z).normalize();rotation.current.setFromUnitVectors(modelForward.current,forward.current);object.quaternion.slerp(rotation.current,1-Math.exp(-6*dt));}motion.phase="talking";motion.timer=1.2;setWorkflowAnimation("Idle");setWorkflowGesture(motion.kind.endsWith("-listen")?"Listen":motion.kind.startsWith("incident-")?"Present":"Talk");return;}
+     if(motion.kind==="conference"){position.y=.1;object.lookAt(0,position.y,position.z);motion.phase="waiting";setLifecycle("Available");setWorkflowAnimation("Sit");setWorkflowGesture("Talk");return;}
      if(motion.kind==="workstation-visit"){motion.phase="waiting";setLifecycle("Available");setWorkflowAnimation("Idle");return;}
      motion.phase="waiting";if(motion.kind==="report"||motion.kind==="owner-decision"||motion.kind==="owner-chat"||motion.kind==="pm-return"){setLifecycle("Available");setWorkflowAnimation("Idle");setWorkflowGesture("Present");if(motion.kind==="owner-chat" && ownerChatRequest!==null)onOwnerChatArrival?.(agent.id,Number(motion.eventId.slice(11)),true);}else if(motion.kind==="incident-report"||motion.kind==="incident-return"){setLifecycle("Blocked");setWorkflowAnimation("Idle");setWorkflowGesture(null);}else{position.fromArray(anchors.seatPosition);object.quaternion.copy(seatedRotation);setLifecycle("Available");setWorkflowAnimation(null);setWorkflowGesture(null);}return;
    }
@@ -200,7 +207,7 @@ function AgentController({agent,index,spawned,executionState,project,workflowEve
  const latestSelfEvent=latestAgentEvent;
  const gesture:AgentGesture=latestAgentEvent?.type==="OwnerInteraction"?"Acknowledge":workflowGesture;
  const eventAnimation:AgentAnimation|null=latestSelfEvent?.type==="TaskStarted"?"Work":latestSelfEvent&&["TaskBlocked","TaskFailed","IncidentReported"].includes(latestSelfEvent.type)?"Idle":null;
- const animation:AgentAnimation=animationOverride??(workflowAnimation==="Walk"?"Run":workflowAnimation==="Idle"?"Idle":executionState==="Running"?"Work":eventAnimation??workflowAnimation??(agent.lifecycleStatus==="Available"?"Sit":agent.lifecycleStatus==="Blocked"?"Idle":"Run"));
+ const animation:AgentAnimation=animationOverride??(workflowAnimation==="Sit"?"Sit":null)??(workflowAnimation==="Walk"?"Run":workflowAnimation==="Idle"?"Idle":executionState==="Running"?"Work":eventAnimation??workflowAnimation??(agent.lifecycleStatus==="Available"?"Sit":agent.lifecycleStatus==="Blocked"?"Idle":"Run"));
  return <group ref={group}><AgentCharacter role={agent.roleId} animation={animation} gesture={gesture}/></group>;
 }
 

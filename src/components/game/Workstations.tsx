@@ -96,7 +96,7 @@ function makeLabelTexture(){
   const canvas=document.createElement("canvas"); canvas.width=512; canvas.height=64;
   const ctx=canvas.getContext("2d"); if(!ctx) return null;
   ctx.fillStyle="#071725";ctx.fillRect(0,0,512,64);ctx.fillStyle="#22d3ee";ctx.font="bold 34px Arial";ctx.fillText("</>",14,44);
-  ctx.fillStyle="#fff";ctx.font="600 27px Arial";ctx.fillText("Fries's Desk",90,42);
+  ctx.fillStyle="#fff";ctx.font="600 27px Arial";ctx.fillText("Admin Desk",90,42);
   const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;return texture;
 }
 
@@ -116,7 +116,7 @@ function Workstations(){
 
 export default memo(Workstations);
 
-export const FURNITURE_COLLIDERS = WORKSTATION_LAYOUT.flatMap(({x,z,scale,executive})=>[
+export const FURNITURE_COLLIDERS = [{minX:-2.75,maxX:2.75,minZ:-11.25,maxZ:-4.75}, ...WORKSTATION_LAYOUT.flatMap(({x,z,scale,executive})=>[
   {
     minX:x-(executive?4.5:3.15)*scale,maxX:x+(executive?4.5:3.15)*scale,
     minZ:z-1.65*scale,maxZ:z+1.65*scale,
@@ -125,4 +125,4 @@ export const FURNITURE_COLLIDERS = WORKSTATION_LAYOUT.flatMap(({x,z,scale,execut
     minX:x-0.72*scale,maxX:x+0.72*scale,
     minZ:executive?z-3.52*scale:z+2.02*scale,maxZ:executive?z-2.02*scale:z+3.42*scale,
   },
-]);
+])];
