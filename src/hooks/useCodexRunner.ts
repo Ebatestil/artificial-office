@@ -6,8 +6,9 @@ import type { ExecutionEvent, ExecutionState, ProjectRecord, RunnerTask } from "
 
 const RUNNER = "http://127.0.0.1:4179";
 const ACTIVE_PROJECT_STATES = ["Queued", "Planning", "Running", "Handoff", "Paused", "ReportingIncident", "AwaitingOwnerDecision", "Resuming", "Blocked"];
+export type OfficeChat = { state: "Idle" | "Running" | "Failed" | "Cancelled"; messages: { role: "user" | "assistant"; text: string; at: string }[]; error: string; model: string; workerEvents?: ExecutionEvent[]; workers?: Record<string, ExecutionState> };
 async function jsonRequest(path: string, token: string, init: RequestInit = {}) {
-  const response = await fetch(`${RUNNER}${path}`, { ...init, headers: { Authorization: `Bearer ${token}`, ...init.headers } });
+  const response = await fetch(token ? `${RUNNER}${path}` : `/api/local-runner${path}`, { ...init, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...init.headers } });
   const body = await response.json().catch(() => ({ error: "Runner returned invalid data." }));
   if (!response.ok) {
     const error = new Error(typeof body.error === "string" ? body.error : `Runner request failed (${response.status}).`) as Error & { status?: number; body?: typeof body };
@@ -21,6 +22,18 @@ export function useCodexRunner(onState: (agentId: string, state: ExecutionState)
   const [connected, setConnected] = useState(false);
   const [state, setState] = useState<ExecutionState>("Disconnected");
   const [workspace, setWorkspace] = useState("");
+  const [models, setModels] = useState<{id:string;name:string}[]>([]);
+  const [chat, setChat] = useState<OfficeChat>({ state: "Idle", messages: [], error: "", model: "" });
+  useEffect(() => {
+    let active = true;
+    const load = () => { void fetch("/api/local-models", { cache: "no-store" }).then((response) => response.ok ? response.json() : null).then((body) => {
+      if (active && Array.isArray(body?.models)) setModels(body.models);
+    }).catch(() => {}); };
+    load();
+    const timer = window.setInterval(load, 10000);
+    window.addEventListener("focus", load);
+    return () => { active = false; window.clearInterval(timer); window.removeEventListener("focus", load); };
+  }, []);
   const [task, setTask] = useState<RunnerTask | null>(null);
   const [project, setProject] = useState<ProjectRecord | null>(null);
   const projectRef = useRef<ProjectRecord | null>(null);
@@ -34,6 +47,7 @@ export function useCodexRunner(onState: (agentId: string, state: ExecutionState)
   const selectedAgent = useRef("");
   const taskOwner = useRef("");
   const activeToken = useRef("");
+  const autoConnectEnabled = useRef(true);
   useEffect(() => { projectRef.current = project; }, [project]);
   const updateState = useCallback((next: ExecutionState) => {
     setState(next);
@@ -41,10 +55,10 @@ export function useCodexRunner(onState: (agentId: string, state: ExecutionState)
     if (owner) onState(owner, next);
   }, [onState]);
   const connect = useCallback(async () => {
+    autoConnectEnabled.current = true;
     setError("");
     try {
-      const health = await fetch(`${RUNNER}/health`);
-      if (!health.ok) throw new Error("Local runner is unavailable.");
+      if (token.trim()) { const health = await fetch(`${RUNNER}/health`); if (!health.ok) throw new Error("Local runner is unavailable."); }
       const result = await jsonRequest("/api/status", token.trim());
       if (!result.authenticated) throw new Error("Runner is reachable, but the local Codex CLI is not signed in.");
       activeToken.current = token.trim();
@@ -62,6 +76,8 @@ export function useCodexRunner(onState: (agentId: string, state: ExecutionState)
       const currentProject = await jsonRequest("/api/projects/current", activeToken.current);
       if (currentProject.project) { setProject(currentProject.project); setProjectEvents([]); projectOffset.current = 0; }
       else if (project) { setProject(null); setProjectEvents([]); setError("The local runner has no saved project state. A runner restart may have cleared the prior workflow; verify status before resubmitting."); }
+      const currentChat = await jsonRequest("/api/chat", activeToken.current);
+      setChat(currentChat.chat);
     } catch (cause) {
       activeToken.current = "";
       setConnected(false);
@@ -70,14 +86,37 @@ export function useCodexRunner(onState: (agentId: string, state: ExecutionState)
       setError(cause instanceof Error ? cause.message : "Could not connect to local runner.");
     }
   }, [token, updateState, project, onState]);
+  useEffect(() => {
+    if (connected || !autoConnectEnabled.current) return;
+    void connect();
+    const timer = window.setInterval(() => { if (autoConnectEnabled.current) void connect(); }, 5000);
+    return () => window.clearInterval(timer);
+  }, [connected, connect]);
   const disconnect = useCallback(() => {
     if (task && ["Queued", "Running"].includes(task.state)) return;
     activeToken.current = "";
+    autoConnectEnabled.current = false;
     setConnected(false);
     setToken("");
     updateState("Disconnected");
     setError("");
   }, [task, updateState]);
+  const sendChat = useCallback(async (message: string, model: string, team: readonly AgentRecord[] = []) => {
+    setError("");
+    try { const result = await jsonRequest("/api/chat", activeToken.current, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message, model, team }) }); setChat(result.chat); return true; }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "Could not send message."); return false; }
+  }, []);
+  const cancelChat = useCallback(async () => {
+    try { const result = await jsonRequest("/api/chat/cancel", activeToken.current, { method: "POST" }); setChat(result.chat); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "Could not stop request."); }
+  }, []);
+  useEffect(() => {
+    if (!connected || chat.state !== "Running") return;
+    let active = true;
+    const poll = async () => { try { const result = await jsonRequest("/api/chat", activeToken.current); if (active) setChat(result.chat); } catch { if (active) setError("Chat connection was interrupted."); } };
+    const timer = window.setInterval(() => void poll(), 700);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [connected, chat.state]);
   const run = useCallback(async (prompt: string, agent: Pick<AgentRecord, "id" | "name" | "roleId" | "workstationId">) => {
     selectedAgent.current = agent.id;
     taskOwner.current = agent.id;
@@ -103,10 +142,10 @@ export function useCodexRunner(onState: (agentId: string, state: ExecutionState)
       setTask(result.task); updateState(result.task.state as ExecutionState);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not cancel Codex task."); }
   }, [task, updateState]);
-  const startProject = useCallback(async (objective: string, team: readonly Pick<AgentRecord, "id" | "name" | "roleId" | "workstationId">[]) => {
+  const startProject = useCallback(async (objective: string, team: readonly Pick<AgentRecord, "id" | "name" | "roleId" | "workstationId">[], model = "") => {
     setError(""); setProjectEvents([]); projectOffset.current = 0;
     try {
-      const result = await jsonRequest("/api/projects", activeToken.current, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ objective, team }) });
+      const result = await jsonRequest("/api/projects", activeToken.current, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ objective, team, model }) });
       setProject(result.project);
       return true;
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not start project."); return false; }
@@ -192,5 +231,5 @@ export function useCodexRunner(onState: (agentId: string, state: ExecutionState)
     return () => { disposed = true; if (timer !== null) window.clearInterval(timer); };
   }, [connected, onState, projectId, projectState, updateState]);
   const bindAgent = useCallback((id: string) => { selectedAgent.current = id; }, []);
-  return { token, setToken, connected, state, workspace, task, taskAgentId: task?.agentId ?? taskOwnerId, events, error, project, projectEvents, startProject, cancelProject, resolveProject, ownerInteraction, acknowledgeHandoff, connect, disconnect, run, cancel, bindAgent };
+  return { token, setToken, connected, state, workspace, models, chat, sendChat, cancelChat, task, taskAgentId: task?.agentId ?? taskOwnerId, events, error, project, projectEvents, startProject, cancelProject, resolveProject, ownerInteraction, acknowledgeHandoff, connect, disconnect, run, cancel, bindAgent };
 }

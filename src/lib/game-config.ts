@@ -59,13 +59,14 @@ export const WORKSTATION_LAYOUT = [
   { id: "east-01", x: 12, z: -6, scale: 1, executive: false },
   { id: "east-02", x: 12, z: -14, scale: 1, executive: false },
   { id: "east-03", x: 12, z: -22, scale: 1, executive: false },
-  { id: "fries-executive", x: 0, z: -26, scale: 1.45, executive: true },
+  { id: "fries-executive", x: 0, z: -23.5, scale: 1.45, executive: true },
 ] as const;
 export type WorkstationId = (typeof WORKSTATION_LAYOUT)[number]["id"];
 export const AGENT_WORKSTATIONS = WORKSTATION_LAYOUT.filter((station) => !station.executive);
 export const AGENT_WORKSTATION_CAPACITY = AGENT_WORKSTATIONS.length;
 export const AGENT_PLAYER_HEIGHT = 1.985;
-export const EXECUTIVE_STANDING_POINT: [number, number, number] = [-4.5, 0.21, -25.6];
+export const EXECUTIVE_STANDING_POINT: [number, number, number] = [-5.4, 0.21, -26.8];
+export const EXECUTIVE_CHAIR_APPROACH: [number, number, number] = [0, 0, -19.9];
 export const AGENT_KIOSK = {
   position: [-6.2, 0, 6.5] as [number, number, number],
   interactionRadius: 2.5,
@@ -76,7 +77,8 @@ export const getWorkstationAnchors = (station: (typeof WORKSTATION_LAYOUT)[numbe
   position: [station.x, 0, station.z] as [number, number, number],
   approachPoint: [station.x, 0, station.z + 4.8 * station.scale] as [number, number, number],
   // Sit/Work hips rest at y=0.49; the chair cushion top is y=0.70.
-  seatPosition: [station.x, 0.21, station.z + 2.65 * station.scale] as [number, number, number],
+  seatPosition: [station.x, 0.21, station.z + (station.executive ? -2.65 : 2.65) * station.scale] as [number, number, number],
   // Agent models face +Z, while workstation displays sit to the -Z side.
-  seatedOrientation: [0, Math.PI, 0] as [number, number, number],
+  seatedOrientation: [0, station.executive ? 0 : Math.PI, 0] as [number, number, number],
 });
+export const EXECUTIVE_CHAIR_SEAT = getWorkstationAnchors(WORKSTATION_LAYOUT[6]).seatPosition;

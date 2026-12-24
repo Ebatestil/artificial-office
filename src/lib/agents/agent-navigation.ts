@@ -20,6 +20,7 @@ function isBlocked(x:number,z:number,goal:Point2,passDesk?:WorkstationId){
  return Math.hypot(px-goal.x,pz-goal.z)>STEP*.6&&obstacles.some((box)=>box.id!==passDesk&&px>box.minX&&px<box.maxX&&pz>box.minZ&&pz<box.maxZ);
 }
 
+/** Four-neighbor A*: cached obstacle layout, searched only on create/reassign. */
 export function findAgentRoute(start:Point2,goal:Point2,passDesk?:WorkstationId):Point2[]|null{
  const from={x:Math.round(start.x/STEP),z:Math.round(start.z/STEP)},to={x:Math.round(goal.x/STEP),z:Math.round(goal.z/STEP)};
  const startKey=nodeKey(from.x,from.z),goalKey=nodeKey(to.x,to.z),open:Node[]=[];

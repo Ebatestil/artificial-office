@@ -19,7 +19,8 @@ const roundedSeat = new RoundedBoxGeometry(1, 1, 1, 2, 0.09);
 const plantGeometry = new THREE.ConeGeometry(0.5, 0.9, 5);
 
 const scaledBoxes = (builder: (x: number, z: number, s: number, executive: boolean) => BoxTransform[]): readonly BoxTransform[] =>
-  WORKSTATION_LAYOUT.flatMap(({ x, z, scale, executive }) => builder(x, z, scale, executive));
+  WORKSTATION_LAYOUT.flatMap(({ x, z, scale, executive }) => builder(x, z, scale, executive).map(([px, py, pz, width, height, depth, rotationY = 0]) =>
+    executive ? [2 * x - px, py, 2 * z - pz, width, height, depth, rotationY + Math.PI] as const : [px, py, pz, width, height, depth, rotationY] as const));
 
 const tops = scaledBoxes((x,z,s)=>[[x,1.02,z,6.2*s,0.18,3.2*s]]);
 const pedestals = scaledBoxes((x,z,s)=>[-2.55,2.55].map(dx=>[x+dx*s,0.46,z,0.64*s,0.84,2.45*s] as const));
@@ -51,13 +52,13 @@ const wheels = scaledBoxes((x,z,s)=>Array.from({length:5},(_,i)=>{
 type Display = { x:number; y:number; z:number; width:number; height:number };
 const displays: readonly BoxTransform[] = scaledBoxes((x,z,s,executive)=>{
   const parts: Display[] = executive
-    ? [{x:0,y:2.15,z:-1.15,width:2.65,height:1.38},{x:-2.28,y:1.92,z:-1.08,width:1.45,height:0.88},{x:2.28,y:1.92,z:-1.08,width:1.45,height:0.88}]
+    ? [{x:-2.35,y:1.75,z:-1.08,width:1.35,height:0.72},{x:2.35,y:1.75,z:-1.08,width:1.35,height:0.72}]
     : [{x:0,y:2.05,z:-1.12,width:1.95,height:1.02},{x:-1.63,y:1.85,z:-1.04,width:1.16,height:0.7},{x:1.63,y:1.85,z:-1.04,width:1.16,height:0.7}];
   return parts.map(p=>[x+p.x*s,p.y,z+p.z*s,p.width*s,p.height,1]);
 });
 const displayFrames: readonly BoxTransform[] = scaledBoxes((x,z,s,executive)=>{
   const parts: Display[] = executive
-    ? [{x:0,y:2.15,z:-1.15,width:2.65,height:1.38},{x:-2.28,y:1.92,z:-1.08,width:1.45,height:0.88},{x:2.28,y:1.92,z:-1.08,width:1.45,height:0.88}]
+    ? [{x:-2.35,y:1.75,z:-1.08,width:1.35,height:0.72},{x:2.35,y:1.75,z:-1.08,width:1.35,height:0.72}]
     : [{x:0,y:2.05,z:-1.12,width:1.95,height:1.02},{x:-1.63,y:1.85,z:-1.04,width:1.16,height:0.7},{x:1.63,y:1.85,z:-1.04,width:1.16,height:0.7}];
   return parts.flatMap(p=>[
     [x+p.x*s,p.y+p.height/2,z+p.z*s,p.width*s,0.026,0.028] as const,
@@ -109,7 +110,7 @@ function Workstations(){
     <InstancedBoxes boxes={darkDetails} material={dark}/><InstancedBoxes boxes={inputPads} material={pad}/>
     <InstancedBoxes boxes={lampHeads} material={lampGlow}/><InstancedBoxes boxes={plantLeaves} geometry={plantGeometry} material={leaf}/>
     <InstancedBoxes boxes={chairCushions} geometry={roundedSeat} material={steel}/>
-    <InstancedBoxes boxes={labels.map(([x,y,z,w,h])=>[x,y,z+0.008,w,h,1] as const)} geometry={screenPlane} material={labelMaterial}/>
+    <InstancedBoxes boxes={labels.map(([x,y,z,w,h,,rotationY])=>[x,y,z-0.008,w,h,1,rotationY] as const)} geometry={screenPlane} material={labelMaterial}/>
   </group>;
 }
 
@@ -122,6 +123,6 @@ export const FURNITURE_COLLIDERS = WORKSTATION_LAYOUT.flatMap(({x,z,scale,execut
   },
   {
     minX:x-0.72*scale,maxX:x+0.72*scale,
-    minZ:z+2.02*scale,maxZ:z+(executive?3.52:3.42)*scale,
+    minZ:executive?z-3.52*scale:z+2.02*scale,maxZ:executive?z-2.02*scale:z+3.42*scale,
   },
 ]);
