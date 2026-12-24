@@ -10,6 +10,8 @@ import { appendProjectEvent, createProject, isProjectActive, runProjectWorkflow,
 import { localModels } from "./models.mjs";
 import { localPairingPath } from "./local-pairing.mjs";
 
+import { createProjectHub, pickProjectFolder } from "./project-hub.mjs";
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = await realpath(path.resolve(here, ".."));
 const DEFAULT_PORT = 4179;
@@ -118,12 +120,14 @@ function stopProcessTree(child) {
   else { try { process.kill(-child.pid, "SIGTERM"); } catch { child.kill("SIGTERM"); } }
 }
 
-export async function createRunner({ port = DEFAULT_PORT, token = randomBytes(32).toString("hex"), projectRoot = PROJECT_ROOT, entry = resolveCodexEntry(), env = safeChildEnv(), login = null, spawnProcess = spawn, stopProcess = stopProcessTree } = {}) {
-  const workspace = await canonicalWorkspace(PROJECT_ROOT, projectRoot);
+export async function createRunner({ port = DEFAULT_PORT, token = randomBytes(32).toString("hex"), projectRoot = PROJECT_ROOT, entry = resolveCodexEntry(), env = safeChildEnv(), login = null, spawnProcess = spawn, stopProcess = stopProcessTree, hubDirectory } = {}) {
+  let workspace = await canonicalWorkspace(PROJECT_ROOT, projectRoot);
+  let hub, office, hubPromise; const officeContexts = new Map();
+  const getHub = () => { if (!hubPromise) hubPromise=(async()=>{hub=await createProjectHub(PROJECT_ROOT,hubDirectory);office=hub.initial;const saved=await hub.readChat(office.id);if(saved&&!chat.messages.length){chat.threadId=saved.threadId;chat.messages=saved.messages??[];chat.model=saved.model??"";}return hub;})();return hubPromise; };
   let signedIn = login ?? await readLoginStatus(entry, env);
-  const task = { current: null };
-  const project = { current: null, team: null };
-  const chat = { state: "Idle", threadId: null, messages: [], child: null, error: "", model: "", timer: null, team: [], workerEvents: [], workers: {}, workerDetails: {}, workerChildren: new Set(), turn: "" };
+  let task = { current: null };
+  let project = { current: null, team: null };
+  let chat = { state: "Idle", threadId: null, messages: [], child: null, error: "", model: "", timer: null, team: [], workerEvents: [], workers: {}, workerDetails: {}, workerChildren: new Set(), turn: "" };
   const stopProject = (record, state, taskRecord = null, detail = {}) => {
     const reason = taskRecord?.error || detail.error || `The ${record.currentStage} stage ended with status ${state}.`;
     record.finalReport = `Project ${state.toLowerCase()} at ${record.currentStage}. ${reason} Completed specialist deliverables are listed above; no final Project Manager consolidation was produced.`;
@@ -222,6 +226,25 @@ export async function createRunner({ port = DEFAULT_PORT, token = randomBytes(32
     if (!origin || !isAllowedOrigin(origin)) return send(res, 403, { error: "An explicit localhost development origin is required." });
     if (req.method === "GET" && url.pathname === "/api/models") return send(res, 200, { models: await localModels(env) });
     if (!safeEqual((req.headers.authorization ?? "").replace(/^Bearer\s+/i, ""), token)) return send(res, 401, { error: "Pair with the local runner first." });
+    if (url.pathname.startsWith("/api/hub")) {
+      try {
+        const registry=await getHub();
+        if(req.method === "GET" && url.pathname === "/api/hub")return send(res,200,{projects:registry.list(),active:office});
+        if(req.method === "POST" && url.pathname === "/api/hub/pick")return send(res,200,{folder:await pickProjectFolder()});
+        if(req.method === "POST" && url.pathname === "/api/hub/add"){const body=await readBody(req);return send(res,200,{office:await registry.add(body.folder,body.newName)});}
+        if(req.method === "POST" && url.pathname === "/api/hub/enter"){
+          if(chat.state === "Running" || chat.workerChildren.size || isProjectActive(project.current) || task.current && ["Queued","Running"].includes(task.current.state))return send(res,409,{error:"Finish or stop the current work before entering another office."});
+          const body=await readBody(req),next=registry.list().find(item=>item.id===body.id);if(!next)return send(res,404,{error:"Project is not registered."});
+          await registry.saveChat(office.id,chat);officeContexts.set(office.id,{chat,task,project});
+          workspace=await realpath(next.folder); office=next;
+          const stored=officeContexts.get(office.id);
+          if(stored){chat=stored.chat;task=stored.task;project=stored.project;}
+          else {const saved=await registry.readChat(office.id);chat={state:"Idle",threadId:saved?.threadId??null,messages:saved?.messages??[],child:null,error:"",model:saved?.model??"",timer:null,team:[],workerEvents:[],workers:{},workerDetails:{},workerChildren:new Set(),turn:""};task={current:null};project={current:null,team:null};}
+          return send(res,200,{office});
+        }
+        return send(res,404,{error:"Unknown project hub action."});
+      } catch(error){return send(res,400,{error:sanitizeText(error.message)});}
+    }
     if (req.method === "POST" && url.pathname === "/api/chat/delegate") {
       let body; try { body = await readBody(req); } catch { return send(res, 400, { error: "Invalid delegation." }); }
       if (chat.state !== "Running" || body.turn !== chat.turn) return send(res, 409, { error: "Chat turn is no longer active." });
@@ -231,7 +254,7 @@ export async function createRunner({ port = DEFAULT_PORT, token = randomBytes(32
       if (body.conferenceWith !== undefined && (!Array.isArray(body.conferenceWith) || body.conferenceWith.length > 5 || body.conferenceWith.some(id => !chat.team.some(member => member.id === id)))) return send(res, 400, { error: "Conference participants must be registered team members." });
       const turn = chat.turn;
       const emit = (type, speech) => { chat.workerEvents.push({ id: `${turn}:${chat.workerEvents.length}`, type, agentId: agent.id, speech }); };
-      const args = [entry, "exec", "--json", "--ephemeral", "--sandbox", agent.roleId === "software-engineer" || agent.roleId === "ui-ux-designer" || agent.roleId === "ai-engineer" ? "workspace-write" : "read-only", "--config", 'approval_policy="never"', "--config", "mcp_servers={}", ...(chat.model ? ["--model", chat.model] : []), "-C", workspace, `You are ${agent.name}, the ${agent.roleId} worker in Artificial Office. Complete the delegated task in this workspace and report actual changes and verification. No Git mutations, delegation, or unrelated changes. Owner request: ${chat.messages.at(-1)?.text}\nDelegated task: ${body.task}`];
+      const args = [entry, "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", agent.roleId === "software-engineer" || agent.roleId === "ui-ux-designer" || agent.roleId === "ai-engineer" ? "workspace-write" : "read-only", "--config", 'approval_policy="never"', "--config", "mcp_servers={}", ...(chat.model ? ["--model", chat.model] : []), "-C", workspace, `You are ${agent.name}, the ${agent.roleId} worker in Artificial Office. Complete the delegated task in this workspace and report actual changes and verification. No Git mutations, delegation, or unrelated changes. Owner request: ${chat.messages.at(-1)?.text}\nDelegated task: ${body.task}`];
       let worker; try { worker = spawnProcess(process.execPath, args, { cwd: workspace, shell: false, windowsHide: true, detached: process.platform !== "win32", env, stdio: ["ignore", "pipe", "pipe"] }); } catch (error) { return send(res, 503, { error: sanitizeText(error.message) }); }
       const participants = body.conference === true ? chat.team.filter(item => item.id === agent.id || item.roleId === "project-manager" || body.conferenceWith?.includes(item.id)) : [];
       const conferenceEvent = (type) => { for (const [index, member] of participants.entries()) chat.workerEvents.push({ id: `${turn}:${chat.workerEvents.length}`, type, agentId: member.id, seatIndex: index, speech: type === "MeetingStarted" ? "Discussing the task in the conference room." : "Returning to my desk." }); };
@@ -264,10 +287,10 @@ export async function createRunner({ port = DEFAULT_PORT, token = randomBytes(32
       const gitInstructions = "Use the repository_git MCP tool for Git operations; shell Git writes are sandboxed. Execute mutations only when the owner explicitly asks. Inspect status and branches, stage only intended files, verify commit hashes and pushed refs. For merge requests with local changes, use merge-worktree with branch=target and message=source branch. This preserves the user's current worktree. Report conflicts or push failures accurately. Never claim success unless verified.\n\n";
       const gitConfig = `mcp_servers={office_git={tool_timeout_sec=600,default_tools_approval_mode="approve",command=${JSON.stringify(process.execPath)},args=[${JSON.stringify(path.join(here, "git-tool.mjs"))},${JSON.stringify(workspace)}],env={OFFICE_WORKER_URL=${JSON.stringify(`http://127.0.0.1:${activePort}/api/chat/delegate`)},OFFICE_WORKER_TOKEN=${JSON.stringify(token)},OFFICE_WORKER_TURN=${JSON.stringify(chat.turn)}}}}`;
       const delegation = `Your registered workers: ${JSON.stringify(team.filter(a => a.roleId !== "project-manager"))}. Delegate suitable implementation, design, review, or test tasks using delegate_worker, then use their actual reports. Decide autonomously when discussion would help, and set conference=true and conferenceWith to the IDs of all workers whose input is relevant. Gather the full relevant group together rather than scheduling a separate two-person meeting for each worker. Pass findings between actual worker calls. Share prior worker findings and concrete questions with the next worker. The owner does not conduct meetings. Worker tool calls wait for completion. Work sequentially in this shared workspace; do not edit files while a worker runs. Handle ordinary conversation directly. Never invent workers or claim delegation without tool results.\n`;
-      const instructions = delegation + gitInstructions + (chat.threadId ? message : `You are Rudeus, the visible Project Manager in Artificial Office. You are the owner's ongoing local workspace assistant. Talk naturally and carry out explicit requests in this approved workspace. When asked to create or edit files, make the changes and verify them. Explain what you actually did and any limits. Other specialist roles may be used only when available; never claim a handoff that did not occur. Stay within the workspace, do not access secrets or unrelated files, and do not delete files unless the owner explicitly requests it.\n\nOwner: ${message}`);
+      const instructions = delegation + gitInstructions + (chat.threadId ? message : `You are ${team.find(agent=>agent.roleId === "project-manager")?.name ?? "Rudeus"}, the visible Project Manager in Artificial Office. You are the owner's ongoing local workspace assistant. Talk naturally and carry out explicit requests in this approved workspace. When asked to create or edit files, make the changes and verify them. Explain what you actually did and any limits. Other specialist roles may be used only when available; never claim a handoff that did not occur. Stay within the workspace, do not access secrets or unrelated files, and do not delete files unless the owner explicitly requests it.\n\nOwner: ${message}`);
       const args = chat.threadId
         ? [entry, "exec", "resume", "--json", "--config", 'approval_policy="never"', "--config", 'web_search="disabled"', "--config", gitConfig, ...(model ? ["--model", model] : []), chat.threadId, instructions]
-        : [entry, "exec", "--json", "--sandbox", "workspace-write", "--config", 'approval_policy="never"', "--config", 'web_search="disabled"', "--config", gitConfig, ...(model ? ["--model", model] : []), "-C", workspace, instructions];
+        : [entry, "exec", "--json", "--sandbox", "workspace-write", "--config", 'approval_policy="never"', "--config", 'web_search="disabled"', "--config", gitConfig, ...(model ? ["--model", model] : []), "--skip-git-repo-check", "-C", workspace, instructions];
       let child; try { child = spawnProcess(process.execPath, args, { cwd: workspace, shell: false, windowsHide: true, detached: process.platform !== "win32", env, stdio: ["ignore", "pipe", "pipe"] }); }
       catch (error) { return send(res, 503, { error: sanitizeText(error.message) }); }
       chat.messages.push({ role: "user", text: message, at: new Date().toISOString() });
@@ -287,7 +310,7 @@ export async function createRunner({ port = DEFAULT_PORT, token = randomBytes(32
       child.stderr.on("data", (chunk) => { chat.error = sanitizeText((chat.error + chunk.toString()).slice(-2000)); });
       chat.timer = setTimeout(() => { if (chat.state === "Running") { chat.state = "Failed"; chat.error = "The request timed out."; stopProcess(child); for (const worker of chat.workerChildren) stopProcess(worker); } }, 10 * 60 * 1000);
       child.on("error", (error) => { if (chat.child !== child) return; chat.state = "Failed"; chat.error = sanitizeText(error.message); });
-      child.on("close", (code) => { if (chat.child !== child) return; clearTimeout(chat.timer); chat.child = null; if (chat.state === "Cancelled") return; if (chat.state !== "Failed") chat.state = code === 0 && completed ? "Idle" : "Failed"; if (chat.state === "Idle") chat.error = ""; chat.messages.push({ role: "assistant", text: sanitizeText(answer || chat.error || "I could not complete that request."), at: new Date().toISOString() }); });
+      child.on("close", (code) => { if (chat.child !== child) return; clearTimeout(chat.timer); chat.child = null; if (chat.state === "Cancelled") return; if (chat.state !== "Failed") chat.state = code === 0 && completed ? "Idle" : "Failed"; if (chat.state === "Idle") chat.error = ""; chat.messages.push({ role: "assistant", text: sanitizeText(answer || chat.error || "I could not complete that request."), at: new Date().toISOString() }); if(hub && office) void hub.saveChat(office.id,chat).catch(error=>console.error("Could not save office conversation",error.message)); });
       return send(res, 202, { chat: publicChat(chat) });
     }
     if (req.method === "GET" && url.pathname === "/api/status") return send(res, 200, { state: task.current?.state ?? (signedIn ? "Idle" : "Disconnected"), authenticated: signedIn, enabledRoles: SUPPORTED_AGENT_ROLES, writeAccess: false, workspace: path.basename(workspace) });
@@ -341,7 +364,7 @@ export async function createRunner({ port = DEFAULT_PORT, token = randomBytes(32
         signedIn = await readLoginStatus(entry, env);
         if (!signedIn) return send(res, 503, { error: "Codex still reports no active local sign-in. Resolve authentication before retrying." });
       }
-      try { await canonicalWorkspace(PROJECT_ROOT, workspace); } catch { return send(res, 403, { error: "Approved workspace validation failed; execution remains blocked." }); }
+      try { await canonicalWorkspace(workspace, workspace); } catch { return send(res, 403, { error: "Approved workspace validation failed; execution remains blocked." }); }
       stageTask.ownerRetryCount += 1; incident.resolutionStatus = "RetryAuthorized"; incident.ownerDecision = body.action; incident.ownerInstructions = sanitizeText(body.instructions.trim()); incident.ownerDecisionAt = new Date().toISOString();
       stageTask.state = "Queued"; stageTask.error = ""; current.currentIncidentId = null; current.ownerInteractionRequired = false; current.finalReport = "Owner instruction accepted. The affected stage is resuming; earlier completed stages are preserved.";
       transitionProject(current, "Resuming", { stage: stageTask.stage, incidentId: incident.id });

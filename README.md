@@ -1,36 +1,126 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Artificial Office
 
-## Getting Started
+A local 3D workspace where you can see your Codex assistant and its workers inside a virtual office.
 
-First, run the development server:
+Sit at your desk, tell the project manager what you want, and watch specialists work, gather around a conference table, and report back. Each project folder becomes its own office with a separate chat and six agents whose names you can customize.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+Artificial Office is an independent community project, unaffiliated with OpenAI.
+
+## Why use it?
+
+Make your coding assistant visible while working on real projects. Keep one office for an inventory system and another for an e-commerce app. Entering an office connects the local Codex runner to that folder. Your conversations and worker names stay separate between offices.
+
+The characters represent real local Codex executions. The project manager delegates tasks and receives actual reports. Animations illustrate their activity. The game starts its own Codex conversation. It does not embed an existing Codex desktop chat.
+
+## Features
+
+- Outdoor project warp with existing-folder and new-project options.
+- Folder names become office names.
+- Six fixed roles with editable names per office.
+- Persistent PM conversations, local model selection, and real specialist delegation.
+- Conference table with automatic group invitations.
+- Live worker status and task descriptions while chat is closed.
+- Seated overview camera and a movable player character.
+- Browser dictation and optional spoken replies where supported.
+- Scoped Git tools for requested commits, pushes, and isolated worktree merges.
+
+The six agents are the Project Manager, Software Engineer, UI/UX Designer, Tester, Security Engineer, and AI Engineer.
+
+## Requirements
+
+Use Node.js 22 or newer, npm, Git, and the official Codex CLI signed in with your own account. You need a browser with WebGL support. The Codex app's in-app browser is supported. Git pushes require your own saved Git authentication.
+
+Codex models, usage limits, and charges depend on your account. The repository does not provide credentials or free model access.
+
+Windows is the development platform used for this project. macOS and Linux picker code is included but unverified. Linux requires `zenity` for Browse. You can also paste an absolute folder path.
+
+## Run locally
+
+```sh
+git clone https://github.com/Ebatestil/artificial-office.git
+cd artificial-office
+npm ci
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Install the official Codex CLI if needed and sign in.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```sh
+npm install -g @openai/codex
+codex login
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Start the game in one terminal.
 
-## Learn More
+```sh
+npm run dev
+```
 
-To learn more about Next.js, take a look at the following resources:
+Start the runner in another terminal, from the same repository folder.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```sh
+npm run runner
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000). In the Codex app, ask Codex to open that address in its in-app browser. Keep both processes running. Pairing is automatic through a local server route. Normally you do not need to enter an API key or copy a token. Keep any printed runner token private.
 
-## Deploy on Vercel
+## Your first office
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+1. Use the outdoor warp or Project hub button.
+2. Choose **Add existing project** and select its folder, or **Create new project**, select a parent folder, and enter a folder name.
+3. Enter the office. Its sign uses the folder name.
+4. Use the agent terminal outside the building to rename workers. Roles remain fixed.
+5. Walk to the executive desk and press **F** to sit. Press **E** or use the talk button to summon the manager.
+6. Send a request. Chat closes after acceptance so you can watch the workers and Team activity panel.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Browse opens a desktop dialog. Choose or cancel there. Adding an existing folder registers it in the hub. Creating a project creates a new folder. Git operations require a Git repository.
+
+Try this request first:
+
+> Confirm the full project folder you are working in. Ask the software engineer to create office-test.txt containing Hello from this office. Have the tester verify it, then report the actual path and result. Do not modify existing files, commit, push, or merge.
+
+For collaboration, ask the designer to propose a small page, the software engineer to build it, and the tester to review it. Rudeus can invite relevant workers to the conference room. Tasks run sequentially in the shared folder.
+
+For Git, specify the changes to commit and the target branch. Authentication, conflicts, and branch protections can prevent completion. Git tool commits disable hooks and signing. Verify returned results and inspect files before publishing important changes.
+
+## Controls
+
+| Control | Action |
+| --- | --- |
+| W, A, S, D | Move |
+| Shift | Run |
+| Click and move mouse | Look around |
+| Mouse wheel | Zoom during normal movement |
+| Escape | Release pointer or close conversation |
+| F | Sit or stand near your desk |
+| E | Interact with nearby terminal/warp, or summon the manager while seated |
+
+Controls and Team activity panels can be collapsed.
+
+## Data, permissions, and limitations
+
+Project registrations and saved Codex chat references/messages live in `~/.artificial-office/`. Worker names are saved per office in your browser's local storage. Project files stay in the selected folder.
+
+The authenticated runner binds to loopback. Its game proxy is available in local development. Run this on your own computer and keep it off public network interfaces. It uses your Codex account, filesystem access, and saved Git authentication.
+
+Normal PM commands use the Codex workspace sandbox. Dedicated host Git tools can perform supported repository operations outside that shell sandbox. Specialist permissions depend on their role. See [runner/README.md](runner/README.md).
+
+Only one office executes work at a time. Finish or stop a request before switching. Work is sequential, and meeting animations do not represent simultaneous model conversations. Hosted web deployments cannot use this runner to access your computer's folders. Browser microphone/voice support varies. Some development labels and character behavior are still being refined.
+
+## Development and contributions
+
+The frontend uses Next.js, React Three Fiber, Drei, and Three.js. A Node.js runner starts Codex executions and exposes project, Git, and delegation tools.
+
+```sh
+npx tsc --noEmit
+npm run lint
+npm run test:runner
+npm run build
+```
+
+Read [AGENTS.md](AGENTS.md) before editing Next.js code. Installed API documentation is in `node_modules/next/dist/docs/`.
+
+Contributions and issue reports are welcome. Include your operating system, Node/Codex versions, and reproduction steps. Remove tokens, private paths, project contents, and chat messages from shared logs.
+
+## License
+
+Released under the [MIT License](LICENSE). Third-party dependencies retain their own licenses.

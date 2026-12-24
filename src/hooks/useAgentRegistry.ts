@@ -1,13 +1,17 @@
 "use client";
+import { AGENT_ROLE_IDS } from "@/lib/agent-roles";
+import { AGENT_WORKSTATIONS } from "@/lib/game-config";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   createAgentRecord, reassignAgentRecord, removeAgentRecord, renameAgentRecord,
   firstAvailableWorkstation, type AgentRecord, type CreateAgentInput,
 } from "@/lib/agents/agent-registry";
 import { readAgentRegistry, writeAgentRegistry } from "@/lib/agents/agent-storage";
 
-export function useAgentRegistry() {
+export function useAgentRegistry(officeId = "default") {
+  const officeStorage = useMemo(() => ({ getItem: (key:string) => localStorage.getItem(`${key}:${officeId}`), setItem: (key:string,value:string) => localStorage.setItem(`${key}:${officeId}`,value), removeItem: (key:string) => localStorage.removeItem(`${key}:${officeId}`) }), [officeId]);
   const [agents, setAgents] = useState<AgentRecord[]>([]);
   const agentsRef = useRef(agents);
   const [storageError, setStorageError] = useState(false);
@@ -15,8 +19,8 @@ export function useAgentRegistry() {
   const commit = useCallback((next: AgentRecord[]) => {
     agentsRef.current = next;
     setAgents(next);
-    setStorageError(!writeAgentRegistry(next));
-  }, []);
+    setStorageError(!writeAgentRegistry(next,officeStorage));
+  }, [officeStorage]);
   const create = useCallback((input: CreateAgentInput) => {
     const current = agentsRef.current;
     const agent = createAgentRecord(current, input);
@@ -33,13 +37,21 @@ export function useAgentRegistry() {
   }, [commit]);
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
-      const stored = readAgentRegistry();
+      let previous = readAgentRegistry(officeStorage);
+      try { if (!previous.length && !localStorage.getItem("artificial-office-legacy-roster-migrated")) { previous=readAgentRegistry(); localStorage.setItem("artificial-office-legacy-roster-migrated",officeId); } } catch {}
+      const defaults = ["Rudeus","Overlord","Jarvis","Friday","Edith","Lord Grim"];
+      const stored = AGENT_ROLE_IDS.map((roleId,index) => {
+        const saved = previous.find(agent=>agent.roleId===roleId);
+        const agent=createAgentRecord([], {name:saved?.name??defaults[index],roleId,workstationId:AGENT_WORKSTATIONS[index].id},saved?.id);
+        return {...agent,lifecycleStatus:"Available" as const};
+      });
+      writeAgentRegistry(stored,officeStorage);
       agentsRef.current = stored;
       setAgents(stored);
       setStorageReady(true);
     });
     return () => cancelAnimationFrame(frame);
-  }, []);
+  }, [officeStorage,officeId]);
   useEffect(() => {
     if (!storageReady) return;
     // React Strict Mode may replay mount effects. Read the latest committed

@@ -81,10 +81,16 @@ const FrameLimiter = memo(function FrameLimiter({ fps, enabled }: { fps: number;
   return null;
 });
 
-export default function Game() {
+export default function Game({officeId = "default", officeName = "Admin Office", onOpenHub}: {officeId?: string; officeName?: string; onOpenHub?:()=>void}) {
   const player = useRef<THREE.Group>(null);
   const [nameplates] = useState<AgentNameplateRegistry>(() => new Map());
   const gameInputActive = useRef(false);
+  const openProjectHub = useCallback(() => {
+    gameInputActive.current=false;
+    if(document.pointerLockElement)document.exitPointerLock();
+    window.dispatchEvent(new Event("game-input-clear"));
+    onOpenHub?.();
+  },[onOpenHub]);
   const [position, setPosition] = useState<[number, number, number]>(INITIAL_POSITION);
   const [seated, setSeated] = useState(false);
   const [resetToken, setResetToken] = useState(0);
@@ -115,7 +121,7 @@ export default function Game() {
   const [executionStates, setExecutionStates] = useState<Record<string, ExecutionState>>({});
   const kiosk = useKioskInteraction(position, gameInputActive);
   const { suspend: suspendGame } = kiosk;
-  const registry = useAgentRegistry();
+  const registry = useAgentRegistry(officeId);
   const { agents, create, reassign, remove, setStatus } = registry;
   const [spawnedAgents, setSpawnedAgents] = useState<string[]>([]);
   const onExecutionState = useCallback((id: string, state: ExecutionState) => setExecutionStates((current) => current[id] === state ? current : { ...current, [id]: state }), []);
@@ -228,19 +234,20 @@ export default function Game() {
       if (event.code === "KeyF" && !event.repeat && !kiosk.isOpen && !taskAgentId && (seated || chairNearby)) {
         event.preventDefault(); setSeated((current) => !current); return;
       }
+      if(event.code === "KeyE" && !event.repeat && !taskAgentId && !seated && Math.hypot(position[0]-7,position[2]-7)<3){event.preventDefault();openProjectHub();return;}
       if (event.code !== "KeyE" || event.repeat || kiosk.isOpen || taskAgentId) return;
       if (seated && managerAgent) { event.preventDefault(); summonManager(); return; }
       if (nearbyAgent) { event.preventDefault(); openTask(nearbyAgent.id); }
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  }, [chairNearby, closeTask, kiosk.isOpen, managerAgent, nearbyAgent, openTask, seated, summonManager, taskAgentId]);
+  }, [chairNearby, closeTask, kiosk.isOpen, managerAgent, nearbyAgent, openTask, seated, summonManager, taskAgentId, position, openProjectHub]);
 
   return <main className="game-shell">
     <Canvas className={postProcessing ? "post-processed" : undefined} frameloop={kiosk.isOpen||!pageVisible ? "demand" : fpsLimit>0 ? "never" : "always"} shadows={rendererSettings.shadows ? "percentage" : false} dpr={quality==="auto"?autoDpr:rendererSettings.dpr} camera={{ position: [0, 5, 8], fov: 52 }} gl={createGameRenderer}>
       <FrameLimiter fps={fpsLimit} enabled={!kiosk.isOpen&&pageVisible&&fpsLimit>0} />
       <RendererSettings enabled={showPerformance||quality==="auto"} onStats={onStats} />
-      <World quality={quality} overview={seated} />
+      <World quality={quality} overview={seated} officeName={officeName} onOpenHub={openProjectHub} />
       {agents.map((agent, index) => <AgentController key={agent.id} agent={agent} index={index} spawned={spawnedAgents.includes(agent.id)} executionState={runner.chat.workers?.[agent.id] ?? executionStates[agent.id] ?? "Disconnected"} project={playgroundOpen ? SIMULATION_PROJECT : runner.project} workflowEvents={playgroundOpen ? simulationEvents : [...runner.projectEvents, ...(runner.chat.workerEvents ?? [])]} team={agents} nameplates={nameplates} ownerChatRequest={agent.roleId==="project-manager"?ownerChatRequest:null} onOwnerChatArrival={onOwnerChatArrival} simulation={playgroundOpen} animationOverride={playgroundOpen && simulationPreview.role===agent.roleId ? simulationPreview.animation : null} speedMultiplier={simulationPreview.speed} onHandoffAck={playgroundOpen?()=>{}:acknowledgeHandoff} onStatus={playgroundOpen?()=>{}:setStatus} onDeparted={playgroundOpen?()=>{}:departAgent} />)}
       <Player key={resetToken} ref={player} resetToken={resetToken} onPosition={onPosition} shadows={rendererSettings.shadows} seated={seated} inputActive={gameInputActive} suspended={kiosk.suspended} />
       <CameraController target={player} inputActive={gameInputActive} suspended={kiosk.suspended} seated={seated} sensitivity={sensitivity} />
@@ -250,6 +257,8 @@ export default function Game() {
       {agents.map(agent => <AgentNameplate key={agent.id} agent={agent} events={playgroundOpen ? simulationEvents : [...runner.projectEvents, ...(runner.chat.workerEvents ?? []), ...managerSpeech]} executionStatus={agent.roleId==="project-manager"&&runner.chat.state==="Running"?"Working":runner.chat.workers?.[agent.id]??executionStates[agent.id] ?? "Disconnected"} registry={nameplates} />)}
     </div>
     <GameHUD position={position} quality={quality} onQualityChange={changeQuality} fpsLimit={fpsLimit} onFpsLimitChange={changeFpsLimit} postProcessing={postProcessing} onPostProcessingChange={changePostProcessing} sensitivity={sensitivity} onSensitivityChange={changeSensitivity} development={DEVELOPMENT} agentPreview={agentPreview} onAgentPreviewChange={setAgentPreview} previewRole={previewRole} onPreviewRoleChange={setPreviewRole} previewAnimation={previewAnimation} onPreviewAnimationChange={setPreviewAnimation} onPreviewAllChange={setPreviewAll} previewAll={previewAll} showPerformance={showPerformance} onTogglePerformance={() => setShowPerformance((value) => !value)} stats={stats} onReset={reset} kioskNearby={kiosk.nearby} chairPrompt={seated ? managerAgent ? ownerChatRequest!==null ? "Project Manager is coming to your deskâ€¦" : ownerChatError ? "Project Manager could not reach your desk Â· [E] Retry" : "[F] Stand up Â· [E] Talk to Project Manager" : "[F] Stand up" : chairNearby ? "[F] Sit at your desk" : null} onChairTalk={seated&&managerAgent&&ownerChatRequest===null?summonManager:undefined} workstationPrompt={nearbyAgent ? nearbyAgent.roleId === "project-manager" && ownerReportReady ? "[E] Review Project Manager report" : `[E] Interact with ${nearbyAgent.name}` : null} reportFallback={ownerReportReady&&managerNavigationBlocked&&!taskAgentId&&!kiosk.isOpen?runner.project?.state==="Completed"?"Open Project Manager report":"Open incident decision terminal":null} onReportFallback={managerAgent?()=>openTask(managerAgent.id):undefined} />
+    {!seated&&Math.hypot(position[0]-7,position[2]-7)<3&&<div className="pointer-events-none fixed bottom-20 left-1/2 z-40 -translate-x-1/2 rounded-xl bg-[#081321]/95 px-4 py-3 text-sm text-cyan-100">[E] Enter project warp</div>}
+    <button type="button" onClick={openProjectHub} className="fixed bottom-5 left-5 z-40 rounded-xl border border-cyan-200/30 bg-[#081321]/95 px-4 py-3 text-sm text-cyan-100">Project hub · {officeName}</button>
     <aside aria-label="Team activity" className="fixed left-5 top-24 z-40 max-h-[60dvh] w-72 overflow-y-auto rounded-xl border border-cyan-200/20 bg-[#081321]/95 p-3 text-slate-100 shadow-xl">
       <button type="button" aria-expanded={teamPanelOpen} onClick={()=>setTeamPanelOpen(value=>!value)} className="flex w-full items-center justify-between text-sm font-semibold"><span>Team activity</span><span>{teamPanelOpen ? "Hide" : "Show"}</span></button>
       {teamPanelOpen&&<div className="mt-3 space-y-3" aria-live="polite">
@@ -257,7 +266,7 @@ export default function Game() {
         {agents.filter(agent=>agent.roleId!=="project-manager").map(agent=>{const state=runner.chat.workers?.[agent.id];const detail=runner.chat.workerDetails?.[agent.id];return <div key={agent.id} className="border-t border-white/10 pt-2"><div className="flex justify-between gap-2 text-sm"><strong>{agent.name}</strong><span className={state === "Running" ? "text-cyan-200" : state === "Completed" ? "text-emerald-200" : state === "Failed" ? "text-rose-200" : "text-slate-400"}>{state === "Running" ? "Working" : state ?? "Available"}</span></div><p className="mt-1 text-xs text-slate-400">{agent.roleId.replaceAll("-"," ")}</p>{detail&&<p className="mt-1 whitespace-pre-wrap break-words text-xs leading-5 text-slate-200">{detail.task}</p>}</div>;})}
       </div>}
     </aside>
-    {kiosk.isOpen&&<AgentManagementModal onClose={kiosk.close} registry={registry} executionStates={executionStates} onCreate={createAgent} onReassign={reassignAgent} onRemove={(id)=>setStatus(id,"Leaving")}/>}
+    {kiosk.isOpen&&<AgentManagementModal officeName={officeName} onClose={kiosk.close} registry={registry} executionStates={{...executionStates,...runner.chat.workers}} onCreate={createAgent} onReassign={reassignAgent} onRemove={(id)=>setStatus(id,"Leaving")}/>}
     {taskAgent?.roleId==="project-manager"&&<ProjectManagerChat agents={agents} models={runner.models} chat={runner.chat} connected={runner.connected} error={runner.error} onSend={async (message, model) => { const sent = await sendManagerChat(message, model); if (sent) closeTask(); return sent; }} onCancel={runner.cancelChat} onClose={closeTask}/>}
     {taskAgent&&taskAgent.roleId!=="project-manager"&&<AgentTaskModal agent={taskAgent} workspace={runner.workspace||"artificial-office"} connected={runner.connected} state={taskOwnedByAgent?runner.state:executionStates[taskAgent.id]??(runner.connected?"Idle":"Disconnected")} busy={taskBusyForOtherAgent} busyAgentName={busyAgentName} task={taskOwnedByAgent?runner.task:null} events={taskOwnedByAgent?runner.events:[]} error={taskOwnedByAgent?runner.error:""} token={runner.token} onToken={runner.setToken} onConnect={runner.connect} onDisconnect={runner.disconnect} onRun={runAgentTask} onCancel={runner.cancel} onClose={closeTask}/>}
   </main>;

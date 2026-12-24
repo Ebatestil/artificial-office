@@ -1,5 +1,13 @@
 # Local Codex runner
 
+## Project offices
+
+The outdoor Project Hub warp opens the office selector. Add an existing folder, or choose a parent folder and create a new named folder. The folder name becomes the office sign. Each office has six fixed roles and a separate browser roster with editable names. Rename workers at the agent terminal.
+
+Project registration and Codex chat histories are saved under `~/.artificial-office/`. Project files stay in their selected folders. Switching offices changes the runner's approved working directory and restores that office's conversation. Finish or stop running work before switching. Background work across multiple offices is not supported in this version.
+
+Browse opens the host's native folder dialog. Windows and macOS use their built-in dialogs; Linux requires `zenity`. Pasting an absolute folder path is also supported. The hub requires the local development runner and cannot access local folders from a hosted deployment.
+
 The runner is a separate Node process for local development. It is not part of the Next.js/Vercel server or browser bundle.
 
 The Project Manager conversation uses a persistent Codex CLI thread. It can create and edit files inside this workspace when you ask. Later messages resume the same thread, so follow-up questions have context. The visual Project Manager represents this local Codex conversation; it is separate from the Codex app chat that built the game. The older specialist task API remains read-only.

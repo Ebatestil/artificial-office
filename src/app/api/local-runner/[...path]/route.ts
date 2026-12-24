@@ -10,7 +10,7 @@ async function proxy(request: Request, parts: string[]) {
   if (!allowedOrigins.includes(incoming.origin)) return new Response(null, { status: 403 });
   const origin = request.headers.get("origin");
   if (origin && !allowedOrigins.includes(origin)) return new Response(null, { status: 403 });
-  if (parts[0] !== "api" || !["status", "models", "tasks", "projects", "chat"].includes(parts[1]) || parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part))) return new Response(null, { status: 404 });
+  if (parts[0] !== "api" || !["status", "models", "tasks", "projects", "chat", "hub"].includes(parts[1]) || parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part))) return new Response(null, { status: 404 });
   if (request.method === "POST" && !origin) return new Response(null, { status: 403 });
   try {
     const id = createHash("sha256").update(path.resolve(process.cwd())).digest("hex").slice(0, 16);
@@ -22,7 +22,7 @@ async function proxy(request: Request, parts: string[]) {
       headers: { Origin: incoming.origin, Authorization: `Bearer ${pairing.token}`, ...(request.method === "POST" ? { "Content-Type": "application/json" } : {}) },
       body: request.method === "POST" ? await request.text() : undefined,
       cache: "no-store",
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(parts.includes("pick") ? 185000 : 15000),
     });
     return new Response(await response.text(), { status: response.status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
   } catch {

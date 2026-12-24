@@ -43,3 +43,8 @@ next-env.d.ts
 
 # Local Pstack execution records and machine-specific evidence
 /.codex/
+
+# Local agent verification output
+/office-test.txt
+/worker-test-flower.html
+/team-task-tracker.html

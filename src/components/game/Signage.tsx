@@ -11,7 +11,7 @@ const hangerGeometry = new THREE.BoxGeometry(0.14, 1.2, 0.16);
 const backingMaterial = new THREE.MeshStandardMaterial({ color: OFFICE.colors.sign, roughness: 0.55, metalness: 0.32 });
 const cyanMaterial = new THREE.MeshBasicMaterial({ color: OFFICE.colors.cyan, toneMapped: false });
 
-function Signage() {
+function Signage({name = "Admin Office"}: {name?:string}) {
   const texture = useMemo(() => {
     if (typeof document === "undefined") return null;
     const canvas = document.createElement("canvas");
@@ -28,12 +28,12 @@ function Signage() {
     context.fillStyle = "#FFFFFF";
     context.font = "600 104px Arial, sans-serif";
     context.textAlign = "left";
-    context.fillText("Admin Office", 300, 112);
+    context.fillText(name, 300, 112, 1000);
     const map = new THREE.CanvasTexture(canvas);
     map.colorSpace = THREE.SRGBColorSpace;
     map.anisotropy = 2;
     return map;
-  }, []);
+  }, [name]);
   const faceMaterial = useMemo(() => new THREE.MeshBasicMaterial({
     color: "#ffffff", map: texture ?? undefined, transparent: true, alphaTest: 0.03, toneMapped: false,
   }), [texture]);

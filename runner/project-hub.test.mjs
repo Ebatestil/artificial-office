@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm,mkdir} from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {createProjectHub} from './project-hub.mjs';
+import {createRunner} from './server.mjs';
+import {EventEmitter} from 'node:events';
+import {PassThrough} from 'node:stream';
+test('hub registers folders, creates new folders and restores independent chats',async t=>{
+ const temp=await mkdtemp(path.join(os.tmpdir(),'office-hub-'));t.after(()=>rm(temp,{recursive:true,force:true}));
+ const hub=await createProjectHub(temp,path.join(temp,'state'));
+ const first=await hub.add(temp,'Inventory Demo'), second=await hub.add(temp,'Commerce Demo');
+ assert.equal(first.name,'Inventory Demo');assert.equal((await hub.add(first.folder)).id,first.id);
+ await assert.rejects(hub.add(temp,'../outside'));await assert.rejects(hub.add(temp,'Inventory Demo'));
+ await hub.saveChat(first.id,{threadId:'one',messages:[{text:'MIS'}],model:'model'});
+ await hub.saveChat(second.id,{threadId:'two',messages:[{text:'Commerce'}],model:''});
+ const restored=await createProjectHub(temp,path.join(temp,'state'));
+ assert.equal((await restored.readChat(first.id)).threadId,'one');assert.equal((await restored.readChat(second.id)).messages[0].text,'Commerce');
+});
+test('hub routes execution to selected office and isolates conversations',async t=>{
+ const temp=await mkdtemp(path.join(os.tmpdir(),'office-api-'));t.after(()=>rm(temp,{recursive:true,force:true}));
+ const a=path.join(temp,'Office A'),b=path.join(temp,'Office B');await mkdir(a);await mkdir(b);
+ const children=[],launches=[];
+ const runner=await createRunner({port:0,entry:'test-cli',login:true,hubDirectory:path.join(temp,'state'),spawnProcess:(_exe,args,options)=>{const child=new EventEmitter();child.stdout=new PassThrough();child.stderr=new PassThrough();children.push(child);launches.push({args,options});return child;}});
+ const address=await runner.listen();t.after(()=>new Promise(resolve=>runner.server.close(resolve)));
+ const headers={Origin:'http://localhost:3000',Authorization:`Bearer ${runner.token}`,'Content-Type':'application/json'};
+ const call=async(route,body)=>{const response=await fetch(`http://127.0.0.1:${address.port}/api/${route}`,{headers,method:body===undefined?'GET':'POST',body:body===undefined?undefined:JSON.stringify(body)});return {status:response.status,...await response.json()};};
+ const one=(await call('hub/add',{folder:a})).office,two=(await call('hub/add',{folder:b})).office;
+ await call('hub/enter',{id:one.id});await call('chat',{message:'Office A question'});
+ assert.equal(launches[0].options.cwd,one.folder);assert.equal((await call('hub/enter',{id:two.id})).status,409);
+ children[0].stdout.write(JSON.stringify({type:'thread.started',thread_id:'office-a-thread'})+'\n'+JSON.stringify({type:'turn.completed'})+'\n');children[0].emit('close',0);
+ await call('hub/enter',{id:two.id});assert.equal((await call('chat')).chat.messages.length,0);
+ await call('hub/enter',{id:one.id});assert.equal((await call('chat')).chat.messages[0].text,'Office A question');
+ await call('chat',{message:'Continue A'});assert.ok(launches[1].args.includes('office-a-thread'));children[1].stdout.write(JSON.stringify({type:'turn.completed'})+'\n');children[1].emit('close',0);
+});

@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "runner": "node runner/server.mjs",
-    "test:runner": "node --test runner/core.test.mjs runner/server.test.mjs runner/orchestrator.test.mjs runner/models.test.mjs runner/git-tool.test.mjs runner/simulation-isolation.test.mjs"
+    "test:runner": "node --test runner/core.test.mjs runner/server.test.mjs runner/orchestrator.test.mjs runner/models.test.mjs runner/git-tool.test.mjs runner/simulation-isolation.test.mjs runner/project-hub.test.mjs"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",
@@ -28,5 +28,7 @@
     "eslint-config-next": "16.5.1",
     "tailwindcss": "4.3.3",
     "typescript": "^5"
-  }
+  },
+  "license": "MIT",
+  "description": "A virtual office for local Codex assistants and visible project collaboration."
 }

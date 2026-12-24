@@ -1,5 +1,3 @@
-import Game from "@/components/game/Game";
+import ProjectHub from "@/components/ProjectHub";
 
-export default function Home() {
-  return <Game />;
-}
+export default function Home() { return <ProjectHub />; }
