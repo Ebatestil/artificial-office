@@ -14,13 +14,17 @@ The characters represent real local Codex executions. The project manager delega
 
 ## Try the token-free demo
 
+**[Try Artificial Office in your browser](https://artificial-office-demo.grand-fern-5086.chatgpt.site)**. No installation, account, API key, or tokens required.
+
 Open `/demo` on a running Artificial Office site, or select **Try the flower shop demo** from the project hub. You can run it locally with `npm ci` and `npm run dev`, then open [http://127.0.0.1:3000/demo](http://127.0.0.1:3000/demo). The demo needs the web app only. Do not start the runner for this walkthrough; a Codex account or API key is not required.
 
 Send the prepared flower shop brief to Rudeus. Watch him gather Friday, Jarvis, and Edith at the conference table, follow their design, build, and review steps, then meet him back at your desk for a flower shop page preview. You can orbit the office, pause, advance a step, hide the details panel, or replay.
 
 This is a clearly labeled simulation. Messages, worker activity, and the sandboxed page preview are prepared in advance. The demo makes no AI or runner API calls, uses no tokens, and does not read project folders, connect an account, save conversations, or run Git commands. It reuses the office's 3D assets. The real project hub and office workflows remain separate.
 
-The `/demo` route is ready to showcase on your own deployment. This repository does not include a hosted demo URL.
+### Host the demo
+
+Run `npm run build:demo` to produce `out/`. Serve that directory with a static host at the domain root. Both `/` and `/demo/` open the flower shop walkthrough. The package contains the demo HTML, browser assets, and 3D models. It excludes the runner, API routes, server files, and source maps. No runtime credentials or environment variables are needed.
 
 ## Screenshots
 

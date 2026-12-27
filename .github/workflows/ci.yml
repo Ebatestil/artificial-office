@@ -23,3 +23,4 @@ jobs:
       - run: npm run lint
       - run: npm run test:runner
       - run: npm run build
+      - run: node scripts/build-public-demo.mjs
