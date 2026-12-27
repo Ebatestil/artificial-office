@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "runner": "node runner/server.mjs",
-    "test:runner": "node --test runner/core.test.mjs runner/server.test.mjs runner/orchestrator.test.mjs runner/models.test.mjs runner/git-tool.test.mjs runner/simulation-isolation.test.mjs runner/project-hub.test.mjs"
+    "test:runner": "node --test runner/core.test.mjs runner/server.test.mjs runner/orchestrator.test.mjs runner/models.test.mjs runner/git-tool.test.mjs runner/simulation-isolation.test.mjs runner/project-hub.test.mjs",
+    "test:demo": "node scripts/demo-acceptance.mjs"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",

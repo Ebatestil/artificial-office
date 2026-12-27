@@ -12,6 +12,16 @@ Make your coding assistant visible while working on real projects. Keep one offi
 
 The characters represent real local Codex executions. The project manager delegates tasks and receives actual reports. Animations illustrate their activity. The game starts its own Codex conversation. It does not embed an existing Codex desktop chat.
 
+## Try the token-free demo
+
+Open `/demo` on a running Artificial Office site, or select **Try the flower shop demo** from the project hub. You can run it locally with `npm ci` and `npm run dev`, then open [http://127.0.0.1:3000/demo](http://127.0.0.1:3000/demo). The demo needs the web app only. Do not start the runner for this walkthrough; a Codex account or API key is not required.
+
+Send the prepared flower shop brief to Rudeus. Watch him gather Friday, Jarvis, and Edith at the conference table, follow their design, build, and review steps, then meet him back at your desk for a flower shop page preview. You can orbit the office, pause, advance a step, hide the details panel, or replay.
+
+This is a clearly labeled simulation. Messages, worker activity, and the sandboxed page preview are prepared in advance. The demo makes no AI or runner API calls, uses no tokens, and does not read project folders, connect an account, save conversations, or run Git commands. It reuses the office's 3D assets. The real project hub and office workflows remain separate.
+
+The `/demo` route is ready to showcase on your own deployment. This repository does not include a hosted demo URL.
+
 ## Screenshots
 
 Captured from the running app using demo projects. The worker activity shown comes from real local Codex executions. Tasks run sequentially.
@@ -142,6 +152,10 @@ npm run build
 Read [AGENTS.md](AGENTS.md) before editing Next.js code. Installed API documentation is in `node_modules/next/dist/docs/`.
 
 Contributions and issue reports are welcome. Include your operating system, Node/Codex versions, and reproduction steps. Remove tokens, private paths, project contents, and chat messages from shared logs.
+
+### Verify demo isolation in a browser
+
+With the app running and Chrome's local debugging endpoint available (the existing `scripts/start-office-chrome.mjs` helper starts it on port 9222), run `npm run test:demo`. The check opens `/demo`, sends the brief, exercises pause, stage changes, the sample preview, and replay, then asserts that no `/api` requests or local-storage writes occurred. Set `OFFICE_URL` or `OFFICE_CDP` to use different local addresses.
 
 ## License
 
