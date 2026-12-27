@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1",
     "build": "next build",
+    "build:demo": "npm run build && node scripts/build-public-demo.mjs",
     "start": "next start",
     "lint": "eslint",
     "runner": "node runner/server.mjs",
